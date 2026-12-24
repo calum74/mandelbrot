@@ -163,7 +163,9 @@ template <int Power> struct mandelbrot_generator {
     // Uses the helper type `fractals::complex_number` to specify a complex
     // number of the desired precision.
     using low_precision_type = numbers::complex_number<48, 0, 0>;
-    using delta_type = numbers::complex_number<0, -2 * Precision, 0>;
+    // When the reference orbit is too short, epsilon is reset to the value of
+    // the orbit itself, so it needs the same precision as low_precision_type.
+    using delta_type = numbers::complex_number<48, -2 * Precision, 0>;
     using term_type = numbers::complex_number<0, -1000000, 1000000>;
     using high_precision_type = numbers::complex_number<Precision, 0, 0>;
 

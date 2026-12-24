@@ -382,5 +382,37 @@ int main() {
            "1.0e-1000");
   }
 
+  // Short reference orbits
+  {
+    // Next to the tip at c=-2, reference orbits escape almost immediately, so
+    // epsilon is constantly reset to z and must have the precision of z.
+    const double cx = -1.99999929, cy = 0.00000033, r = 2.855e-5;
+    const int w = 800, h = 600, max_iterations = 589;
+    std::atomic<bool> stop = false;
+    auto calculation = mandelbrot_fractal.create()->create(
+        {cx, cy, r, max_iterations}, w, h, stop);
+
+    double max_error = 0;
+    for (int y = 0; y < h; y += 7)
+      for (int x = 0; x < w; x += 7) {
+        std::complex<double> c{cx + (x - w / 2) * 2 * r / h,
+                               cy - (y - h / 2) * 2 * r / h};
+        std::complex<double> z = 0;
+        int n = 0;
+        while (std::norm(z) <= (1 << 16) && n < max_iterations) {
+          z = z * z + c;
+          ++n;
+        }
+        double expected = std::norm(z) <= (1 << 16)
+                              ? 0
+                              : n + 1 - std::log2(std::log2(std::norm(z)));
+        max_error = std::max(max_error,
+                             std::abs(calculation->calculate(x, y) - expected));
+      }
+    std::cout << "Maximum error with short reference orbits = " << max_error
+              << std::endl;
+    assert(max_error < 1e-3);
+  }
+
   return 0;
 }

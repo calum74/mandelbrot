@@ -178,7 +178,8 @@ const fractals::fractal &x =
 template <int Precision> struct mandeldrop_generator {
   using type = PerturbatedMandeldropCalculation<
       mandelbrot::mandeldrop_adaptor, std::complex<double>,
-      numbers::complex_number<0,-Precision,0>,
+      // Needs the precision of a full orbit value, see mandelbrot_generator
+      numbers::complex_number<48, -Precision, 0>,
       std::complex<numbers::high_exponent_double>,
       numbers::complex_number<Precision, 0, 0>,
       mandelbrot::mandelbrot_calculation<2>, 4, 20, 100>;
