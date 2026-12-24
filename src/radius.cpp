@@ -2,6 +2,8 @@
 
 #include <numbers>
 #include <cmath>
+#include <iomanip>
+#include <sstream>
 
 numbers::radius::radius(double v, from_ln) : ln_r_value(v) {}
 
@@ -31,6 +33,25 @@ std::ostream &numbers::operator<<(std::ostream &os, radius r) {
   }
   os << frac_part << "e" << (int)int_part;
   return os;
+}
+
+std::string numbers::to_string(radius r, int decimals) {
+  double log_base_10 = r.ln_r() * std::numbers::log10e;
+  double exponent = std::floor(log_base_10);
+  double scale = std::pow(10, decimals);
+  double mantissa =
+      std::round(std::pow(10, log_base_10 - exponent) * scale) / scale;
+
+  // Rounding can carry, for example 9.96 -> 10.0
+  if (mantissa >= 10) {
+    mantissa /= 10;
+    ++exponent;
+  }
+
+  std::stringstream ss;
+  ss << std::fixed << std::setprecision(decimals) << mantissa << "e"
+     << (int)exponent;
+  return ss.str();
 }
 
 bool numbers::operator==(radius a, radius b) { return a.ln_r() == b.ln_r(); }

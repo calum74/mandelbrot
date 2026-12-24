@@ -54,6 +54,7 @@ public:
 
   view_coords initial_coords() const;
   const calculation_metrics &get_metrics() const;
+  calculation_progress get_progress() const;
 
   void get_orbit(int x, int y, displayed_orbit &orbit, std::atomic<bool> & stop) const;
 

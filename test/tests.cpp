@@ -1,4 +1,5 @@
 #include "bla.hpp"
+#include "calculation_progress.hpp"
 #include "numbers/complex_number.hpp"
 #include "make_fractal.hpp"
 #include "numbers/high_exponent_real.hpp"
@@ -353,6 +354,32 @@ int main() {
     O2 o2(std::complex<double>{0.1, 0.1}, 500, stop);
     O3 o3(o2);
     o3.get({0.01, 0.01}, 500);
+  }
+
+  // Progress and ETA
+  {
+    calculation_progress p;
+    assert(!estimated_seconds_remaining(p));
+    p.points_total = 1000;
+    p.elapsed_seconds = 10;
+    assert(!estimated_seconds_remaining(p));
+    p.points_completed = 500;
+    assert(estimated_seconds_remaining(p) == 10);
+    p.elapsed_seconds = 0.1; // Too soon
+    assert(!estimated_seconds_remaining(p));
+    p.points_completed = 1000;
+    assert(estimated_seconds_remaining(p) == 0);
+  }
+
+  // Formatting radii
+  {
+    using numbers::radius;
+    assert(to_string(radius{2.0}, 1) == "2.0e0");
+    assert(to_string(radius{0.25}, 2) == "2.50e-1");
+    assert(to_string(radius{9.96}, 1) == "1.0e1");
+    assert(to_string(radius{1000.0}, 1) == "1.0e3");
+    assert(to_string(radius{-1000 * std::log(10.0), radius::from_ln{}}, 1) ==
+           "1.0e-1000");
   }
 
   return 0;

@@ -34,6 +34,11 @@ struct fractals::view::my_calculation_pixmap
                                      *v.calculation),
         view(v) {}
 
+  void calculate_point(int x, int y, int stride) override {
+    calculation_pixmap::calculate_point(x, y, stride);
+    ++view.points_completed;
+  }
+
   virtual void layer_complete2(int stride) {
     view.complete_layer(min_depth, max_depth, points_calculated, stride);
   }
@@ -43,6 +48,14 @@ void fractals::view::start_calculating() {
   if (!valid())
     return;
   stop_calculating();
+
+  points_completed = 0;
+  points_total = std::uint64_t(width()) * height();
+  points_start_time = 0;
+  calculating = true;
+  if (!animating)
+    displayed_ln_r = calculation_coords.radius().ln_r();
+
   calculation_future = std::async([&] {
     auto start_time = std::chrono::system_clock::now();
     {
@@ -57,7 +70,10 @@ void fractals::view::start_calculating() {
                                   stop_calculation);
 
     my_calculation_pixmap pm(*this);
+    points_start_time =
+        std::chrono::steady_clock::now().time_since_epoch().count();
     pm.calculate(calculation_threads, stop_calculation);
+    calculating = false;
 
     metrics.fully_evaluated = calculation_completed;
 
@@ -104,6 +120,7 @@ void fractals::view::animation_thread() {
         animating = false;
       }
       rendered_zoom_ratio = std::pow(current_step_ratio, time_ratio);
+      displayed_ln_r = animation_start_ln_r + std::log(rendered_zoom_ratio);
 
       bool still_animating =
           time_ratio < 1 ||
@@ -148,6 +165,8 @@ void fractals::view::complete_layer(double min_depth, double max_depth,
   metrics.points_calculated = points_calculated;
   metrics.min_depth = min_depth;
   metrics.max_depth = max_depth;
+  progress_min_depth = min_depth;
+  progress_max_depth = max_depth;
 
   if (!animating) {
     // We are rendering directly to the output
@@ -234,6 +253,8 @@ void fractals::view::animate_to(int x, int y,
   // Where to calculate
   current_step_ratio = ratio;
   double r = ratio;
+  animation_start_ln_r = calculation_coords.radius().ln_r();
+  displayed_ln_r = animation_start_ln_r;
   calculation_coords =
       lock_center ? calculation_coords.zoom(r)
                   : calculation_coords.zoom(r, width(), height(), x, y);
@@ -348,6 +369,24 @@ const fractals::view_coords &fractals::view::get_coords() const {
 
 const fractals::calculation_metrics &fractals::view::get_metrics() const {
   return metrics;
+}
+
+fractals::calculation_progress fractals::view::get_progress() const {
+  calculation_progress result;
+  result.calculating = calculating;
+  result.points_completed = points_completed;
+  result.points_total = points_total;
+  if (auto start = points_start_time.load()) {
+    using clock = std::chrono::steady_clock;
+    result.elapsed_seconds =
+        std::chrono::duration<double>(clock::now().time_since_epoch() -
+                                      clock::duration(start))
+            .count();
+  }
+  result.min_depth = progress_min_depth;
+  result.max_depth = progress_max_depth;
+  result.radius = {displayed_ln_r, numbers::radius::from_ln{}};
+  return result;
 }
 
 fractals::view_coords fractals::view::initial_coords() const {

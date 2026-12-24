@@ -1,6 +1,7 @@
 #pragma once
 #include "number_cast.hpp"
 #include <iostream>
+#include <string>
 
 namespace numbers
 {
@@ -33,6 +34,9 @@ namespace numbers
 
     // Outputs the radius in engineering format
     std::ostream & operator<<(std::ostream &os, radius r);
+
+    // Formats the radius with a fixed number of decimal places, e.g. "2.0e0"
+    std::string to_string(radius r, int decimals);
 
 
     template<real From>

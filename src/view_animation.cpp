@@ -89,6 +89,10 @@ fractals::view_animation::get_metrics() const {
   return view.get_metrics();
 }
 
+fractals::calculation_progress fractals::view_animation::get_progress() const {
+  return view.get_progress();
+}
+
 const fractals::view_pixmap &fractals::view_animation::values() const {
   return view.values;
 }

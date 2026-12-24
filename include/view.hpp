@@ -1,5 +1,6 @@
 #pragma once
 #include "calculation_metrics.hpp"
+#include "calculation_progress.hpp"
 #include "fractal.hpp"
 #include "fractal_calculation.hpp"
 #include "pixmap.hpp"
@@ -51,6 +52,9 @@ public:
   const view_coords &get_coords() const;
   const calculation_metrics &get_metrics() const;
 
+  // Can be called from any thread at any time, and does not block
+  calculation_progress get_progress() const;
+
   void get_orbit(int x, int y, displayed_orbit & orbit, std::atomic<bool> & stop) const;
 
   void increase_iterations();
@@ -83,6 +87,18 @@ private:
   std::condition_variable animation_condition;
   std::atomic<bool> calculation_completed; // Protected by mutex
   calculation_metrics metrics;             // Protected by mutex
+
+  // The data for get_progress().
+  // These are atomic because `mutex` can be held for a long time.
+  std::atomic<bool> calculating = false;
+  std::atomic<std::uint64_t> points_completed = 0, points_total = 0;
+  std::atomic<std::chrono::steady_clock::rep> points_start_time =
+      0; // 0 = not started yet
+  std::atomic<double> progress_min_depth = 0, progress_max_depth = 0;
+  std::atomic<double> displayed_ln_r = 0;
+
+  // The radius at the start of the current animation
+  double animation_start_ln_r = 0;
 
   // True if we are calculating in the background.
   // This means that we'll display a zoom of the background image,

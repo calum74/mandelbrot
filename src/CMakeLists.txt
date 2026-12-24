@@ -6,6 +6,7 @@ endif()
 
 add_library(mandelbrot 
     calculation_pixmap.cpp
+    calculation_progress.cpp
     experiment.cpp 
     gradient_stack.cpp
     mandelbrot.cpp
