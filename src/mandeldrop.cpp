@@ -13,7 +13,7 @@ public:
     return c.r <= 4 && number_cast<double>(c.r) > 1e-2; // 10;
   }
 
-  static view_coords initial_coords() { return {0, -1, 3, 500}; }
+  static view_coords initial_coords() { return {0, 1, 3, 500}; }
 
   void initialize(const view_coords &c, int w, int h,
                   std::atomic<bool> &stop) override {
@@ -27,7 +27,7 @@ public:
 
     // A conformal mapping, so this just projects the Mandelbrot set to a
     // different location, and locally it still looks like a Mandelbrot set.
-    Complex c = Complex{0, -1} / c0;
+    Complex c = Complex{0, 1} / c0;
     Complex z = 0;
     int i = 0;
     while (!mandelbrot::escaped(z)) {
@@ -57,19 +57,19 @@ public:
   /*
     The "Mandeldrop" is a transformation of the Mandelbrot set under
 
-      c' = -i/c
+      c' = i/c
 
-    The `-i` on the top rotates the image 90 degrees, and `1/c` essentially
+    The `i` on the top rotates the image 90 degrees, and `1/c` essentially
     inverts the image. Using perturbation, we have
 
       z' + d'
 
     as before. This should give d in terms of d' as
 
-      d' = id/(c(c+d))
+      d' = -id/(c(c+d))
 
     So the basic algorithm is that we transform the central point by
-    -i/c, and transform the delta by id/(c(c+d)).
+    i/c, and transform the delta by -id/(c(c+d)).
 
     Then we can plug the c and d into our original high-performance Mandelbrot
     algorithms.
@@ -109,7 +109,7 @@ public:
 
   // The initial coordinates to view the Mandelbrot set.
   // Also specify the number of iterations (500).
-  static view_coords initial_coords() { return {0, -1, 3, 500}; }
+  static view_coords initial_coords() { return {0, 1, 3, 500}; }
 
   mutable std::atomic<int> iterations_skipped;
 

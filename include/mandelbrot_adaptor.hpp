@@ -15,7 +15,7 @@ struct mandelbrot_adaptor {
 struct mandeldrop_adaptor {
   template <numbers::complex C> static C map(const C &z) {
     auto n = numbers::inverse(numbers::norm(z));
-    return {-imag(z) * n, -real(z) * n};
+    return {imag(z) * n, real(z) * n};
   }
 
   template <numbers::complex DeltaType, numbers::complex C>
@@ -23,7 +23,7 @@ struct mandeldrop_adaptor {
     // Note that we can calculate deltas using low precision (`double`) complex
     // numbers. We just need to rearrange our calculation of the delta to avoid
     // loss of precision.
-    return DeltaType{0, 1} * d / numbers::number_cast<DeltaType>(c0 * (c0 + numbers::number_cast<C>(d)));
+    return DeltaType{0, -1} * d / numbers::number_cast<DeltaType>(c0 * (c0 + numbers::number_cast<C>(d)));
   }
 };
 } // namespace mandelbrot

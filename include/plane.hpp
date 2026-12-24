@@ -9,6 +9,8 @@ template <typename T, typename Tag = void> struct point {
 };
 
 // A plane maps points in the display to points in the fractal.
+// The imaginary axis points up, but display rows are numbered downwards, so
+// (x0,y0) is the top left corner of the display, and dy is negative.
 template <typename C1, typename C2> class plane {
   public:
   C1 x0, y0;
@@ -19,7 +21,7 @@ template <typename C1, typename C2> class plane {
 
   plane(const view_coords &c, int pw, int ph) : pw(pw), ph(ph) {
     if (pw > ph) {
-      y0 = number_cast<C1>(c.y) - number_cast<C1>(c.r);
+      y0 = number_cast<C1>(c.y) + number_cast<C1>(c.r);
       h = number_cast<C2>(c.r) * C2(2);
       w = number_cast<C2>(c.r) * C2((2.0 * pw) / ph);
       x0 = number_cast<C1>(c.x) - numbers::number_cast<C1>(w * C2(0.5));
@@ -27,10 +29,10 @@ template <typename C1, typename C2> class plane {
       x0 = number_cast<C1>(c.x) - number_cast<C1>(c.r);
       w = number_cast<C2>(c.r) * C2(2);
       h = number_cast<C2>(c.r) * C2((2.0 * ph) / pw);
-      y0 = number_cast<C1>(c.y) - numbers::number_cast<C1>(h * C2(0.5));
+      y0 = number_cast<C1>(c.y) + numbers::number_cast<C1>(h * C2(0.5));
     }
     dx = w * C2(1.0 / pw);
-    dy = h * C2(1.0 / ph);
+    dy = h * C2(-1.0 / ph);
   }
 
   C1 get_x(int x) const { return x0 + numbers::number_cast<C1>(x * dx); }
