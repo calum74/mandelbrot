@@ -39,7 +39,7 @@ struct fractals::view::my_calculation_pixmap
     ++view.points_completed;
   }
 
-  virtual void layer_complete2(int stride) {
+  void layer_complete2(int stride) override {
     view.complete_layer(min_depth, max_depth, points_calculated, stride);
   }
 };
