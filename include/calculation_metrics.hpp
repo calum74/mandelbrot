@@ -19,7 +19,9 @@ struct calculation_metrics {
   std::uint64_t non_black_points;
   double seconds_per_point;
 
-  double discovered_depth; // The depth of the 99th percentile pixel
+  // The maximum depth found by this calculation, even if it was interrupted.
+  // 0 if no depth was found.
+  double discovered_depth;
 
   bool fully_evaluated; // True if the calculation evaluated every point
 

@@ -1,6 +1,12 @@
 #include "view_animation.hpp"
 
+#include <algorithm>
+
 using namespace std::literals::chrono_literals;
+
+// Where to start when animating to the current position
+constexpr double initial_radius = 2.0;
+constexpr int initial_iterations = 500;
 
 fractals::view_animation::view_animation(fractals::view_listener &listener)
     : listener(listener) {
@@ -204,13 +210,15 @@ void fractals::view_animation::animation_loop() {
       auto new_r = current_r * numbers::radius{0.5};
       auto [duration, wait] = get_step_duration(animate_step_duration);
       if (new_r > zoom_limit) {
-        view.animate_to_center(duration, wait, 0.5);
+        view.animate_to_center(duration, wait, 0.5,
+                               estimate_iterations(new_r));
       } else {
         auto r = zoom_limit / current_r;
         // TODO: Adjust animation duration on the last step
         // otherwise the last step can appear to move more slowly.
         // It's a cute bug that we could just keep.
-        view.animate_to_center(duration, wait, r.to_double());
+        view.animate_to_center(duration, wait, r.to_double(),
+                               zoom_limit_iterations);
         mode = animation::none;
       }
     } break;
@@ -228,12 +236,26 @@ void fractals::view_animation::animation_loop() {
   }
 }
 
+int fractals::view_animation::estimate_iterations(numbers::radius r) const {
+  // We can't rely on the depths found during the animation, because each
+  // calculation could be interrupted before it has found anything. Instead,
+  // interpolate by the zoom level.
+  auto start = numbers::radius{initial_radius}.ln_r();
+  auto total = start - zoom_limit.ln_r();
+  if (total <= 0)
+    return zoom_limit_iterations;
+  auto fraction = std::clamp((start - r.ln_r()) / total, 0.0, 1.0);
+  return initial_iterations +
+         fraction * (zoom_limit_iterations - initial_iterations);
+}
+
 void fractals::view_animation::animate_to_current_position() {
   std::unique_lock<std::mutex> lock(mutex);
   auto c = view.get_coords();
   zoom_limit = c.radius();
-  c.r = 2.0;
-  c.max_iterations = 500;
+  zoom_limit_iterations = c.max_iterations;
+  c.r = initial_radius;
+  c.max_iterations = initial_iterations;
   view.set_coords(c, false);
   mode = animation::start_navigate_to_point;
   view.start_calculating();

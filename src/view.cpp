@@ -82,7 +82,17 @@ void fractals::view::start_calculating() {
 
     metrics.seconds_per_point = duration.count() / metrics.points_calculated;
     metrics.render_time_seconds = duration.count();
-    metrics.discovered_depth = metrics.max_depth;
+    {
+      // If we were interrupted, the last layer is incomplete, or there could be
+      // no complete layers at all. Use the depths of whatever was calculated,
+      // and don't report the depth of a previous calculation.
+      std::unique_lock<std::mutex> m(mutex);
+      if (pm.max_depth > 0) {
+        progress_min_depth = metrics.min_depth = pm.min_depth;
+        progress_max_depth = metrics.max_depth = pm.max_depth;
+      }
+      metrics.discovered_depth = pm.max_depth;
+    }
     measure_depths(current_calculation_values, metrics);
     listener->calculation_finished(metrics);
 
@@ -231,7 +241,8 @@ bool fractals::view::valid() const {
 
 void fractals::view::animate_to(int x, int y,
                                 std::chrono::duration<double> duration,
-                                bool wait, bool lock_center, double ratio) {
+                                bool wait, bool lock_center, double ratio,
+                                int min_iterations) {
 
   previous_values_are_fully_evaluated =
       metrics.fully_evaluated || calculation_completed;
@@ -259,6 +270,11 @@ void fractals::view::animate_to(int x, int y,
       lock_center ? calculation_coords.zoom(r)
                   : calculation_coords.zoom(r, width(), height(), x, y);
 
+  // Do this after stop_calculating(), because the listener can change
+  // max_iterations when a calculation finishes.
+  if (calculation_coords.max_iterations < min_iterations)
+    calculation_coords.max_iterations = min_iterations;
+
   // Seed the current calculation values so that if we abort, we already have
   // some data there already
   map_values(values, current_calculation_values, x * (1 - r), y * (1 - r), r);
@@ -278,8 +294,10 @@ void fractals::view::animate_to(int x, int y,
 }
 
 void fractals::view::animate_to_center(std::chrono::duration<double> duration,
-                                       bool wait, double ratio) {
-  animate_to(width() / 2, height() / 2, duration, wait, true, ratio);
+                                       bool wait, double ratio,
+                                       int min_iterations) {
+  animate_to(width() / 2, height() / 2, duration, wait, true, ratio,
+             min_iterations);
 }
 
 void fractals::view::zoom(int x, int y, double r) {

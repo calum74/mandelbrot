@@ -35,8 +35,11 @@ public:
   // Performs a smooth zoom x2 to the specified point.
   void animate_to(int x, int y, std::chrono::duration<double> duration,
                   bool wait_for_completion);
+  // `min_iterations` is a lower bound on the iterations for the new position,
+  // for when the iterations found so far could be too low.
   void animate_to_center(std::chrono::duration<double> duration,
-                         bool wait_for_completion, double ratio);
+                         bool wait_for_completion, double ratio,
+                         int min_iterations = 0);
 
   // Performs an instant zoom in or out to the given point
   // Cancels any animations in progress
@@ -142,7 +145,8 @@ private:
 
   void freeze_current_view();
   void animate_to(int x, int y, std::chrono::duration<double> duration,
-    bool wait_for_completion, bool lock_center, double ratio);
+    bool wait_for_completion, bool lock_center, double ratio,
+    int min_iterations = 0);
 
 };
 

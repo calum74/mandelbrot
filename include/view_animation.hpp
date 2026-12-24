@@ -83,6 +83,10 @@ private:
   std::mutex mutex;
   std::condition_variable animation_variable;
   numbers::radius zoom_limit;
+  int zoom_limit_iterations = 0; // The iterations needed at zoom_limit
+
+  // Estimates the iterations needed when zooming to zoom_limit
+  int estimate_iterations(numbers::radius r) const;
 
   std::chrono::duration<double>
       quality_duration; // The best guess how long it takes to calculate a

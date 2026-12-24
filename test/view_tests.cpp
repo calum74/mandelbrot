@@ -1,0 +1,138 @@
+// Tests the iteration depth when calculations are aborted by an animation.
+
+#include "fractal_calculation.hpp"
+#include "view_animation.hpp"
+
+#undef NDEBUG
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <thread>
+
+using namespace std::literals::chrono_literals;
+
+namespace {
+constexpr int target_halvings = 12;
+
+double halvings(const fractals::view_coords &c) {
+  return (std::log(2.0) - c.radius().ln_r()) / std::log(2.0);
+}
+
+// The depth of every point increases with each zoom
+double depth_at(double halvings) { return 300 + 200 * halvings; }
+
+class test_calculation : public fractals::fractal_calculation {
+public:
+  double depth = 0;
+
+  double calculate(int, int) const override { return depth; }
+
+  void initialize(const view_coords &c, int, int,
+                  std::atomic<bool> &stop) override {
+    auto h = halvings(c);
+    // Every intermediate frame is too slow to calculate a single point
+    if (h > 0.5 && h < target_halvings - 0.01) {
+      while (!stop)
+        std::this_thread::sleep_for(1ms);
+    }
+    depth = depth_at(h) < c.max_iterations ? depth_at(h) : 0;
+  }
+};
+
+class test_factory : public fractals::fractal_calculation_factory {
+public:
+  std::string name() const override { return "test"; }
+  std::string family() const override { return "test"; }
+  std::shared_ptr<fractals::fractal_calculation>
+  create(const fractals::view_coords &c, int w, int h,
+         std::atomic<bool> &stop) const override {
+    auto result = std::make_shared<test_calculation>();
+    result->initialize(c, w, h, stop);
+    return result;
+  }
+  fractals::view_coords initial_coords() const override {
+    return {0.0, 0.0, 2.0, 500};
+  }
+  bool valid_for(const fractals::view_coords &) const override { return true; }
+};
+
+class test_fractal : public fractals::fractal {
+public:
+  std::shared_ptr<fractals::fractal_calculation_factory>
+  create() const override {
+    return std::make_shared<test_factory>();
+  }
+  std::string name() const override { return "test"; }
+  std::string family() const override { return "test"; }
+};
+
+// Updates the iterations in the same way as the application
+class test_listener : public fractals::view_listener {
+public:
+  fractals::view_animation *view = nullptr;
+  std::atomic<int> aborted = 0, aborted_with_depth = 0;
+  std::atomic<bool> target_finished = false;
+  std::atomic<double> target_depth = 0;
+
+  void calculation_started(numbers::radius, int) override {}
+  void values_changed() override {}
+  void animation_finished(const fractals::calculation_metrics &) override {}
+
+  void calculation_finished(const fractals::calculation_metrics &m) override {
+    if (!m.fully_evaluated) {
+      ++aborted;
+      if (m.discovered_depth != 0)
+        ++aborted_with_depth;
+    }
+    int new_iterations = m.discovered_depth * 2;
+    if (m.discovered_depth > 250 &&
+        (m.fully_evaluated ||
+         new_iterations > view->get_coords().max_iterations))
+      view->set_max_iterations(new_iterations);
+
+    if (m.fully_evaluated &&
+        halvings(view->get_coords()) > target_halvings - 0.01) {
+      target_depth = m.discovered_depth;
+      target_finished = true;
+    }
+  }
+};
+
+void test_animate_to_current_position() {
+  test_listener listener;
+  fractals::view_animation view(listener);
+  listener.view = &view;
+  view.animate_step_duration = 30ms;
+  view.wait_for_completion = false;
+
+  view.set_size(32, 32);
+  view.set_fractal(test_fractal{}, true, false);
+
+  const int target_iterations = 2 * depth_at(target_halvings);
+  view.set_coords({0.0, 0.0, std::ldexp(2.0, -target_halvings),
+                   target_iterations},
+                  false);
+  view.animate_to_current_position();
+
+  auto deadline = std::chrono::steady_clock::now() + 20s;
+  while (!listener.target_finished) {
+    assert(std::chrono::steady_clock::now() < deadline);
+    std::this_thread::sleep_for(5ms);
+  }
+
+  std::cout << "Final depth = " << listener.target_depth << ", "
+            << listener.aborted << " aborted calculations, "
+            << listener.aborted_with_depth << " with a stale depth\n";
+
+  assert(listener.aborted > 0);
+  assert(std::abs(listener.target_depth - depth_at(target_halvings)) < 1);
+  assert(view.get_coords().max_iterations >= target_iterations - 1);
+  assert(listener.aborted_with_depth == 0);
+}
+} // namespace
+
+int main() {
+  test_animate_to_current_position();
+  return 0;
+}
