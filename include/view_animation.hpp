@@ -95,7 +95,7 @@ private:
   int mouse_x, mouse_y;
   int random_x, random_y;
 
-  // Protected by mutex
+  // Written under mutex, but can be read at any time
   enum class animation {
     none,
     navigate_at_cursor,
@@ -104,7 +104,8 @@ private:
     navigate_randomly,
     single_zoom,
     shutdown
-  } mode;
+  };
+  std::atomic<animation> mode;
 
   void calculation_started(numbers::radius, int max_iterations) override;
   void values_changed() override;

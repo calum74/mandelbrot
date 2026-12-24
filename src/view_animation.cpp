@@ -90,7 +90,10 @@ fractals::view_animation::get_metrics() const {
 }
 
 fractals::calculation_progress fractals::view_animation::get_progress() const {
-  return view.get_progress();
+  bool navigating = mode != animation::none;
+  auto progress = view.get_progress();
+  progress.animating = progress.animating || navigating;
+  return progress;
 }
 
 const fractals::view_pixmap &fractals::view_animation::values() const {

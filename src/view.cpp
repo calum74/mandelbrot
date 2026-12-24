@@ -373,6 +373,8 @@ const fractals::calculation_metrics &fractals::view::get_metrics() const {
 
 fractals::calculation_progress fractals::view::get_progress() const {
   calculation_progress result;
+  // Read this first, so that once it's false, the radius is final
+  result.animating = animating;
   result.calculating = calculating;
   result.points_completed = points_completed;
   result.points_total = points_total;

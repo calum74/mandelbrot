@@ -9,6 +9,9 @@ namespace fractals {
 struct calculation_progress {
   bool calculating = false;
 
+  // True if zooming, including any pauses between the steps of an animation
+  bool animating = false;
+
   // Includes points that were filled in or reused, so that `points_completed`
   // reaches `points_total` at the end of the calculation.
   std::uint64_t points_completed = 0;
