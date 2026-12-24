@@ -1,0 +1,237 @@
+// Tests for high_precision_real, at sizes either side of the transition to
+// Karatsuba multiplication.
+
+#include "numbers/high_precision_real.hpp"
+
+#undef NDEBUG
+#include <cassert>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <sstream>
+
+using numbers::high_precision_real;
+
+constexpr auto max_part = ~std::uint64_t(0);
+std::mt19937_64 rng(54321);
+
+// A number with the given number of parts, including the integer part.
+template <int Parts> using real = high_precision_real<64 * (Parts - 1)>;
+
+template <int N> high_precision_real<N> make_random() {
+  high_precision_real<N> result;
+  bool extreme = rng() % 2; // Generate long carry chains
+  for (int i = 1; i < result.size(); ++i)
+    result[i] = !extreme ? rng() : rng() % 2 ? max_part : 0;
+  result[0] = rng() % 1000;
+  result.negative() = rng() % 2;
+  if (is_zero(result))
+    result.negative() = false;
+  return result;
+}
+
+// The difference is at most `tolerance` units in the last part
+template <int N>
+void assert_close(const high_precision_real<N> &a,
+                  const high_precision_real<N> &b, std::uint64_t tolerance) {
+  auto d = a - b;
+  for (int i = 0; i < d.size() - 1; ++i)
+    assert(d[i] == 0);
+  assert(d[d.size() - 1] <= tolerance);
+}
+
+template <int N> void test_carry_propagation() {
+  using R = high_precision_real<N>;
+  const int last = R::parts - 1;
+  R ulp, almost_one;
+  ulp[last] = 1;
+  for (int i = 1; i <= last; ++i)
+    almost_one[i] = max_part;
+
+  assert(almost_one + ulp == R{1});
+  assert(R{1} - ulp == almost_one);
+  assert(R{1} - almost_one == ulp);
+  assert(ulp - R{1} == -almost_one);
+
+  // A carry into a part that is already full in both numbers
+  auto sum = almost_one + almost_one;
+  assert(sum == R{2} - ulp - ulp);
+
+  // A borrow from a part where both numbers are equal
+  if constexpr (R::parts > 2) {
+    R a, b;
+    a[0] = 2;
+    a[1] = b[1] = 5;
+    b[0] = 1;
+    b[last] += 1;
+    auto d = a - b;
+    assert(d + b == a);
+    assert(d < R{1});
+  }
+}
+
+template <int N> void test_add_subtract() {
+  using R = high_precision_real<N>;
+  for (int i = 0; i < 100; ++i) {
+    auto a = make_random<N>(), b = make_random<N>(), c = make_random<N>();
+    assert(a + b == b + a);
+    assert((a + b) + c == a + (b + c));
+    assert(a + b - b == a);
+    assert(a - b == -(b - a));
+    assert(a - a == R{0});
+    assert((a < b) == (a - b).negative());
+    assert((a >= b) == !(a < b));
+    auto d = a;
+    d += b;
+    assert(d == a + b);
+    d -= b;
+    assert(d == a);
+  }
+}
+
+template <int N> void test_multiply() {
+  using R = high_precision_real<N>;
+  const R zero, one{1};
+
+  // Small integers are exact
+  assert(R{6} * R{7} == R{42});
+  assert(R{-6} * R{7} == R{-42});
+  assert(R{-6} * R{-7} == R{42});
+  assert(R{1.5} * R{-0.25} == R{-0.375});
+
+  // (1-u)^2 = 1 - 2u + u^2
+  R ulp;
+  ulp[R::parts - 1] = 1;
+  assert_close((one - ulp) * (one - ulp), one - ulp - ulp, R::parts);
+
+  for (int i = 0; i < 50; ++i) {
+    auto a = make_random<N>(), b = make_random<N>(), c = make_random<N>();
+
+    assert(a * b == b * a);
+    assert(-a * b == -(a * b));
+    assert(-a * -b == a * b);
+    assert(a * one == a);
+    assert(one * a == a);
+    assert(a * zero == zero);
+    assert(!(-a * zero).negative());
+    assert(a * R{2} == a + a);
+    assert(a * R{2} == 2 * a);
+    assert(a * R{3} == a + a + a);
+
+    // *= , including when both arguments are the same object
+    auto d = a;
+    d *= b;
+    assert(d == a * b);
+    d = a;
+    d *= d;
+    assert(d == a * a);
+
+    // Multiplying by a power of 2 is a shift
+    int shift = rng() % N;
+    assert(a * (one >> shift) == a >> shift);
+
+    // Integers up to 1000 magnify the truncation errors
+    const std::uint64_t tolerance = 10000 * R::parts;
+    assert_close(a * (b + c), a * b + a * c, tolerance);
+    assert_close((a + b) * (a - b), a * a - b * b, tolerance);
+    assert_close((a * b) * c, a * (b * c), tolerance);
+  }
+
+  // Compare with a higher precision
+  using R2 = high_precision_real<N + 640>;
+  for (int i = 0; i < 50; ++i) {
+    auto a = make_random<N>(), b = make_random<N>();
+    assert_close(a * b, R(R2(a) * R2(b)), R::parts);
+  }
+}
+
+template <int N> void test_inverse() {
+  using R = high_precision_real<N>;
+  for (int i = 0; i < 5; ++i) {
+    auto a = make_random<N>();
+    if (a[0] == 0)
+      a[0] = 1;
+    assert_close(a * inverse(a), R{1}, 0xffffff);
+  }
+}
+
+template <int N> void test_shift() {
+  using R = high_precision_real<N>;
+  assert(R{1} << 3 == R{8});
+  assert(R{8} >> 3 == R{1});
+  assert(R{1} >> 1 == R{0.5});
+  assert(R{3} / 2 == R{1.5});
+  for (int shift : {0, 1, 63, 64, N - 1})
+    assert((R{1} >> shift) << shift == R{1});
+}
+
+template <int N> void test_text() {
+  using R = high_precision_real<N>;
+  auto parse = [](const std::string &str) {
+    std::stringstream ss(str);
+    R r;
+    ss >> r;
+    return r;
+  };
+  assert(parse("0") == R{0});
+  assert(parse("-12") == R{-12});
+
+  // Parsing multiplies by an inexact 0.1, so is less accurate than operator*
+  const std::uint64_t tolerance = 1000 * R::parts;
+  assert_close(parse("0.5"), R{0.5}, tolerance);
+  assert_close(parse("-3.25"), R{-3.25}, tolerance);
+  assert_close(parse("1.25e1"), R{12.5}, tolerance);
+  assert_close(parse("125e-2"), R{1.25}, tolerance);
+
+  auto a = make_random<N>();
+  std::stringstream ss;
+  ss << std::setprecision(100000) << a;
+  R b;
+  ss >> b;
+  // Output is truncated to (slightly fewer than) the available digits
+  auto error = a - b;
+  error.negative() = false;
+  assert(error < R{1} >> (N * 99 / 100 - 8));
+}
+
+// sqrt(2) by Newton-Raphson, checked against the known digits
+void test_known_digits() {
+  using R = real<65>;
+  R x{1.4142135623730951};
+  for (int i = 0; i < 8; ++i)
+    x = (x + R{2} * inverse(x)) / 2;
+  assert_close(x * x, R{2}, 0xffffff);
+  std::stringstream ss;
+  ss << std::setprecision(60) << x;
+  assert(ss.str() ==
+         "1.414213562373095048801688724209698078569671875376948073176679");
+}
+
+template <int Parts> void test() {
+  constexpr int N = 64 * (Parts - 1);
+  static_assert(high_precision_real<N>::parts == Parts);
+  test_carry_propagation<N>();
+  test_add_subtract<N>();
+  test_multiply<N>();
+  test_inverse<N>();
+  test_shift<N>();
+  test_text<N>();
+}
+
+int main() {
+  constexpr int threshold = numbers::detail::high_mul_karatsuba_threshold;
+
+  test<2>();
+  test<3>();
+  test<5>();
+  test<11>();
+  test<17>();
+  test<threshold - 1>();
+  test<threshold>();
+  test<threshold + 1>();
+  test<33>();
+  test<65>(); // The largest used by make_fractal()
+  test<129>();
+  test_known_digits();
+  std::cout << "All high precision tests passed\n";
+}

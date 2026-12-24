@@ -344,9 +344,11 @@ int main() {
 
   int n = 1000;
   test<2>(n);
-  test<3>(n);
-  test<4>(n);
-  test<10>(n);
+  test<64>(n);
+  test<2 * 64>(n);
+  test<3 * 64>(n);
+  test<4 * 64>(n);
+  test<10 * 64>(n);
 
   random_bits();
 

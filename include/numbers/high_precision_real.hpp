@@ -1,29 +1,19 @@
 /*
   Naive implementation of high-precision arithmetic in C++.
 
-  These algorithms are not particularly efficient, for example multiplication is
-  quadratic.
-
-  It's also not very well tested, so don't use this for anything other than
-  displaying pretty pictures.
+  Multiplication is quadratic for small numbers, and uses Karatsuba's algorithm
+  for large numbers, see limb_arithmetic.hpp. The other algorithms are not
+  particularly efficient.
 */
 
 #pragma once
 
+#include "limb_arithmetic.hpp"
 #include "number_cast.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <iostream>
-
-#if _WIN32
-#include <intrin.h>
-#if defined _M_ARM64
-#pragma intrinsic(__umulh)
-#else
-#pragma intrinsic(_umul128)
-#endif
-#endif
 
 namespace numbers
 {
@@ -174,61 +164,34 @@ namespace numbers
     void raw_add(const high_precision_real<N> &a, const high_precision_real<N> &b,
                  high_precision_real<N> &result)
     {
-      result[result.size() - 1] = a[a.size() - 1] + b[b.size() - 1];
-
-      for (int i = a.size() - 2; i >= 0; i--)
-      {
-        result[i] = a[i] + b[i] + (result[i + 1] < a[i + 1]);
-      }
+      limb carry = 0;
+      for (int i = a.size() - 1; i >= 0; i--)
+        result[i] = add_carry(a[i], b[i], carry);
     }
 
+    // The result is truncated, and can be too small by a few units in the last
+    // part.
     template <int N>
     void raw_mul(const high_precision_real<N> &a, const high_precision_real<N> &b,
                  high_precision_real<N> &result)
     {
-      for (int i = a.size() - 1; i >= 0; i--)
+      constexpr int n = high_precision_real<N>::parts;
+      constexpr int k = high_mul_square_size(n);
+
+      // Convert to least-significant first
+      limb x[n], y[n], product[2 * n], scratch[karatsuba_scratch_size(k) + 1];
+      for (int i = 0; i < n; ++i)
       {
-        // TODO: Fix bounds of inner loop
-        for (int j = a.size() - 1; j >= 0; j--)
-        {
-#if _WIN32
-#if defined _M_ARM64
-          std::uint64_t m1 = a[i] * b[j];
-          std::uint64_t m2 = __umulh(a[i], b[j]);
-#else
-          std::uint64_t m2;
-          std::uint64_t m1 = _umul128(a[i], b[j], &m2);
-#endif
-#else
-          __uint128_t m = (__uint128_t)a[i] * (__uint128_t)b[j];
-          std::uint64_t m1 = m;
-          std::uint64_t m2 = m >> 64;
-#endif
-          auto ij = i + j;
-          int carry;
-          if (ij < a.size())
-          {
-            result[ij] += m1;
-            carry = result[ij] < m1;
-            m2 += carry;
-            carry = m2 < carry;
-          }
-          else
-            carry = 0;
-          if (ij > 0 && ij <= a.size())
-          {
-            ij--;
-            result[ij] += m2;
-            carry = result[ij] < m2;
-          }
-          // Move into loop TODO
-          while (carry && ij-- > 0)
-          {
-            result[ij] += carry;
-            carry = result[ij] == 0;
-          }
-        }
+        x[i] = a[n - 1 - i];
+        y[i] = b[n - 1 - i];
       }
+
+      high_mul(product, x, y, n, k, scratch);
+
+      // There are 2(n-1) fractional limbs in the product, of which we keep n-1.
+      // The top limb is integer overflow.
+      for (int i = 0; i < n; ++i)
+        result[i] = product[2 * (n - 1) - i];
     }
 
     template <int N>
@@ -248,13 +211,9 @@ namespace numbers
     void raw_sub(const high_precision_real<N> &a, const high_precision_real<N> &b,
                  high_precision_real<N> &result)
     {
-      std::uint64_t borrow = 0;
-
+      limb borrow = 0;
       for (int i = a.size() - 1; i >= 0; i--)
-      {
-        result[i] = a[i] - b[i] - borrow;
-        borrow = a[i] + borrow < b[i];
-      }
+        result[i] = sub_borrow(a[i], b[i], borrow);
     }
 
     template <int N>

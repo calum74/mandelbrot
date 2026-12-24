@@ -31,7 +31,7 @@ To see this library in action, see [tutorial.cpp](test/tutorial.cpp). You can al
 `fractal_calculation` | fractal_calculation.hpp | The logic to calculate the points of a fractal.
 `high_exponent_double` | high_exponent_real.hpp | A `double` with a 32-bit exponent. Used for series terms which can get pretty large.
 `high_exponent_real<>` | high_exponent_real.hpp | A number that has fairly low precision, but supports very high exponents.
-`high_precision_real<int FractionalBits>` | high_precision_real.hpp | A real number to a given precision. Needed to calculate the reference orbit and to store view coordinates.
+`high_precision_real<int FractionalBits>` | high_precision_real.hpp | A real number to a given precision. Needed to calculate the reference orbit and to store view coordinates. Large numbers are multiplied using Karatsuba's algorithm, see limb_arithmetic.hpp.
 | `mandelbrot_calculation<int Power>` | mandelbrot_calculation.hpp | Implements common formulae and perturbation expressions for a Mandelbrot set of the given power. |
 | `perturbation_orbit<>` | orbit.hpp | An `IteratedOrbit` relative to a `stored_orbit<>`. Is able to reset the orbit which is why a `stored_orbit<>` is needed as the reference orbit. |
 `plane<>` | plane.hpp | The mapping between pixel coordinates and complex coordinates.
