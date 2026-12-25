@@ -174,14 +174,14 @@ private:
     int x, y, stride;
     bool stride_changed;
     while (!stop && rs.next(x, y, stride, stride_changed)) {
-      // Construct a new orbit
+      // Construct a new orbit at the center of the cell (x,y).
+      // The grid covers -max_delta to max_delta, see lookup().
       using DeltaReal = typename DeltaType::value_type;
       DeltaType orbit_delta{
           max_delta.real() *
-              number_cast<DeltaReal>(double(x + 0.5) / double(lookup_width) - 0.5),
+              number_cast<DeltaReal>(2.0 * (x + 0.5) / lookup_width - 1.0),
           max_delta.imag() *
-              number_cast<DeltaReal>(double(y + 0.5) / double(lookup_height) -
-                                 0.5)};
+              number_cast<DeltaReal>(2.0 * (y + 0.5) / lookup_height - 1.0)};
 
       auto series = std::make_shared<secondary_orbit>(
           orbit_delta, secondary_orbit_type{

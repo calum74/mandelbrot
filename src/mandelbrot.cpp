@@ -178,7 +178,9 @@ template <int Power> struct mandelbrot_generator {
     // too slow.
     static constexpr int series_terms = 4;
     static constexpr int term_precision1 = 25;
-    static constexpr int term_precision2 = 100;
+     static constexpr int term_precision2 = 100;
+    //static constexpr int term_precision1 = 100;
+    // static constexpr int term_precision2 = 1000;
     static constexpr int num_orbits = Precision <= 1024 ? 3 : 1;
 
     using type = PerturbatedMandelbrotCalculation<
