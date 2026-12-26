@@ -33,16 +33,18 @@ void fractals::view_coords::write(view_parameters&vp) const {
   vp.max_iterations = max_iterations;
 }
 
+std::pair<double, double> fractals::view_coords::display_size(int w,
+                                                             int h) const {
+  return {w, h * pixel_aspect};
+}
+
 fractals::view_coords fractals::view_coords::scroll(int w, int h, int dx,
                                                     int dy) const {
   auto result = *this;
-  if (w > h) {
-    result.y -= r * (2.0 * dy / h);
-    result.x += r * (2.0 * dx / h);
-  } else {
-    result.y -= r * (2.0 * dy / w);
-    result.x += r * (2.0 * dx / w);
-  }
+  auto [pw, ph] = display_size(w, h);
+  auto size = std::min(pw, ph);
+  result.y -= r * (2.0 * dy * pixel_aspect / size);
+  result.x += r * (2.0 * dx / size);
   return result;
 }
 
@@ -63,10 +65,10 @@ fractals::view_coords::map_point(int w, int h, int cx, int cy) const {
   double pw = w;
   double ph = h;
 
-  auto pixel_width = w > h ? r * (2.0 / ph) : r * (2.0 / pw);
+  auto pixel_width = point_size_full(w, h);
 
   auto CX = x + pixel_width * (cx - pw / 2);
-  auto CY = y - pixel_width * (cy - ph / 2);
+  auto CY = y - pixel_width * ((cy - ph / 2) * pixel_aspect);
   return {CX, CY};
 }
 
@@ -78,6 +80,7 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
   view_coords::value_type ratio2{ratio};
   view_coords new_coords;
   new_coords.max_iterations = max_iterations;
+  new_coords.pixel_aspect = pixel_aspect;
   new_coords.x = CX - (CX - x) * ratio2;
   new_coords.y = CY - (CY - y) * ratio2;
   new_coords.r = r * ratio2;
@@ -86,30 +89,26 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
 }
 
 double fractals::view_coords::point_size(int w, int h) const {
-  double pw = w;
-  double ph = h;
-  double pr = r.to_double();
-
-  return pr * (w > h ? (2.0 / ph) : (2.0 / pw));
+  auto [pw, ph] = display_size(w, h);
+  return r.to_double() * (2.0 / std::min(pw, ph));
 }
 
 fractals::view_coords::value_type
 fractals::view_coords::point_size_full(int w, int h) const {
-  double pw = w;
-  double ph = h;
-  return r * (w > h ? (2.0 / ph) : (2.0 / pw));
+  auto [pw, ph] = display_size(w, h);
+  return r * (2.0 / std::min(pw, ph));
 }
 
 fractals::view_coords::value_type fractals::view_coords::top(int w,
                                                              int h) const {
-
-  return w > h ? y + r : y + r * (double(h) / double(w));
+  auto [pw, ph] = display_size(w, h);
+  return pw > ph ? y + r : y + r * (ph / pw);
 }
 
 fractals::view_coords::value_type fractals::view_coords::left(int w,
                                                               int h) const {
-
-  return w > h ? x - r * (double(w) / double(h)) : x - r;
+  auto [pw, ph] = display_size(w, h);
+  return pw > ph ? x - r * (pw / ph) : x - r;
 }
 
 std::ostream &fractals::operator<<(std::ostream &os,
@@ -144,7 +143,8 @@ fractals::view_coords::map_point(int w, int h, const view_coords &p) const {
   auto dr = numbers::number_cast<real_type>(r);
   auto dx = (numbers::number_cast<real_type>(p.x - x) / dr).to_double();
   auto dy = (numbers::number_cast<real_type>(p.y - y) / dr).to_double();
-  auto scale = std::min(w, h) / 2.0;
+  auto [pw, ph] = display_size(w, h);
+  auto scale = std::min(pw, ph) / 2.0;
 
-  return {w / 2.0 + scale * dx, h / 2.0 - scale * dy, radius() / p.radius()};
+  return {w / 2.0 + scale * dx, h / 2.0 - scale * dy / pixel_aspect, radius() / p.radius()};
 }

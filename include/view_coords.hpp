@@ -19,6 +19,11 @@ class view_coords {
   value_type x, y, r;
   int max_iterations;
 
+  // The height of a pixel divided by its width. This is a property of the display
+  // rather than of the position. `r` always reaches the nearest edges of the
+  // display.
+  double pixel_aspect = 1.0;
+
   view_coords() = default;
   view_coords(const value_type &x, const value_type &y, const value_type &r,
               int max_iterations);
@@ -28,6 +33,9 @@ class view_coords {
 
   // Gets the natural log of r
   numbers::radius radius() const;
+
+  // Gets the width and height of the display, in units of the width of a pixel
+  std::pair<double, double> display_size(int w, int h) const;
 
   // Scrolls the coordinates by a given number of pixels, returning the
   // resulting coordinates.
@@ -44,6 +52,7 @@ class view_coords {
   // Zoom in on the center
   view_coords zoom(double ratio) const;
 
+  // The width of a pixel
   double point_size(int w, int h) const;
   value_type point_size_full(int w, int h) const;
   value_type top(int w, int h) const;

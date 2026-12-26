@@ -21,7 +21,12 @@ fractals::view_animation::view_animation(fractals::view_listener &listener)
 }
 
 fractals::view_animation::~view_animation() {
-  mode = animation::shutdown;
+  {
+    // Without the lock, the notification can be sent just before the thread
+    // starts to wait, and is then lost.
+    std::unique_lock<std::mutex> lock(mutex);
+    mode = animation::shutdown;
+  }
   animation_variable.notify_one();
   animation_loop_thread.wait();
 }
@@ -71,6 +76,8 @@ void fractals::view_animation::increase_iterations() {
 }
 
 void fractals::view_animation::stop_current_animation_and_set_as_current() {
+  // The animation thread could be starting the next step
+  std::unique_lock<std::mutex> lock(mutex);
   mode = animation::none;
   view.stop_current_animation_and_set_as_current();
 }
@@ -81,9 +88,9 @@ void fractals::view_animation::zoom(int x, int y, double ratio) {
 
 void fractals::view_animation::scroll(int dx, int dy) { view.scroll(dx, dy); }
 
-void fractals::view_animation::set_size(int w, int h) {
+void fractals::view_animation::set_size(int w, int h, double pixel_aspect) {
   // TODO: Could be delayed until the next calculation
-  view.set_size(w, h);
+  view.set_size(w, h, pixel_aspect);
 }
 
 const fractals::view_coords &fractals::view_animation::get_coords() const {

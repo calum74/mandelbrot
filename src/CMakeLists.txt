@@ -5,6 +5,7 @@ if(MSVC)
 endif()
 
 add_library(mandelbrot 
+    animated_renderer.cpp
     calculation_pixmap.cpp
     calculation_progress.cpp
     displayed_orbit.cpp
@@ -13,6 +14,8 @@ add_library(mandelbrot
     mandelbrot.cpp
     mandeldrop.cpp
     radius.cpp
+    register_fractals.cpp
+    registry.cpp
     rendering_sequence.cpp
     rotational_center.cpp
     shader.cpp

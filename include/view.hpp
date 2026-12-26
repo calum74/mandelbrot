@@ -26,7 +26,8 @@ public:
 
   view_pixmap values;
 
-  void set_size(int w, int h);
+  // `pixel_aspect` is the height of a pixel divided by its width
+  void set_size(int w, int h, double pixel_aspect = 1.0);
   void set_fractal(const fractal &new_fractal, bool init_coords, bool recalculate);
   void set_listener(view_listener *);
   void set_coords(const view_coords &new_coords, bool recalculate);
@@ -96,7 +97,7 @@ private:
   std::mutex mutex;
   std::condition_variable animation_condition;
   std::atomic<bool> calculation_completed; // Protected by mutex
-  calculation_metrics metrics;             // Protected by mutex
+  calculation_metrics metrics = {};        // Protected by mutex
 
   // The data for get_progress().
   // These are atomic because `mutex` can be held for a long time.
@@ -114,23 +115,23 @@ private:
   // This means that we'll display a zoom of the background image,
   // not the currently calculated image.
   bool animating;  // Protected by mutex
-  bool previous_values_are_fully_evaluated;
-  bool displayed_values_are_fully_evaluated;
+  bool previous_values_are_fully_evaluated = false;
+  bool displayed_values_are_fully_evaluated = false;
 
   // True in quality rendering mode,
   // where we only display the new image once it has completely finished
   // calculating.
-  bool wait_for_calculation_to_complete;
-  bool paused_waiting_for_calculation;
+  bool wait_for_calculation_to_complete = false;
+  bool paused_waiting_for_calculation = false;
 
   // Which point we are zooming into
-  int zoom_x, zoom_y;
+  int zoom_x = 0, zoom_y = 0;
 
   // How far we have zoomed so far
   // 1.0 = just started
   // 0.5 = finished zooming
-  double rendered_zoom_ratio;
-  double current_step_ratio; // Normally 0.5 for zoom in, but can be less for partial zooms
+  double rendered_zoom_ratio = 1.0;
+  double current_step_ratio = 1.0; // Normally 0.5 for zoom in, but can be less for partial zooms
 
   std::chrono::time_point<std::chrono::system_clock> animation_start;
   std::chrono::duration<double> animation_duration;

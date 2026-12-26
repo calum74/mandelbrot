@@ -20,15 +20,16 @@ template <typename C1, typename C2> class plane {
   plane() = default;
 
   plane(const view_coords &c, int pw, int ph) : pw(pw), ph(ph) {
-    if (pw > ph) {
+    auto [display_w, display_h] = c.display_size(pw, ph);
+    if (display_w > display_h) {
       y0 = number_cast<C1>(c.y) + number_cast<C1>(c.r);
       h = number_cast<C2>(c.r) * C2(2);
-      w = number_cast<C2>(c.r) * C2((2.0 * pw) / ph);
+      w = number_cast<C2>(c.r) * C2((2.0 * display_w) / display_h);
       x0 = number_cast<C1>(c.x) - numbers::number_cast<C1>(w * C2(0.5));
     } else {
       x0 = number_cast<C1>(c.x) - number_cast<C1>(c.r);
       w = number_cast<C2>(c.r) * C2(2);
-      h = number_cast<C2>(c.r) * C2((2.0 * ph) / pw);
+      h = number_cast<C2>(c.r) * C2((2.0 * display_h) / display_w);
       y0 = number_cast<C1>(c.y) + numbers::number_cast<C1>(h * C2(0.5));
     }
     dx = w * C2(1.0 / pw);

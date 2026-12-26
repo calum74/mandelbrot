@@ -62,7 +62,7 @@ public:
   // The value of n if the fractal is z -> z^n + c, otherwise 0.
   int get_fractal_power() const;
 
-  void set_size(int w, int h);
+  void set_size(int w, int h, double pixel_aspect = 1.0);
 
   view_coords initial_coords() const;
   const calculation_metrics &get_metrics() const;

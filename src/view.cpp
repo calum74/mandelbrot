@@ -193,9 +193,11 @@ void fractals::view::complete_layer(double min_depth, double max_depth,
 constexpr fractals::error_value<double> missing_value{
     std::numeric_limits<double>::quiet_NaN(), 127};
 
-void fractals::view::set_size(int w, int h) {
+void fractals::view::set_size(int w, int h, double pixel_aspect) {
   stop_animating();
   stop_calculating();
+
+  calculation_coords.pixel_aspect = pixel_aspect;
 
   // TODO: Recalculate aspect ratio and coords
 
@@ -216,6 +218,10 @@ void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
   if (!init_coords && f.name() == get_fractal_name())
     return;
 
+  // The current calculation is still using the old fractal
+  stop_animating();
+  stop_calculating();
+
   fractal = f.create();
   if (init_coords)
     set_coords(fractal->initial_coords(), recalculate);
@@ -227,7 +233,9 @@ void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
   stop_animating();
   stop_calculating();
 
+  auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = vc;
+  calculation_coords.pixel_aspect = pixel_aspect;
   previous_values_are_fully_evaluated = false;
   displayed_values_are_fully_evaluated = false;
   invalidate_values(current_calculation_values);
@@ -272,8 +280,10 @@ void fractals::view::animate_to(int x, int y,
   // Do this after stop_calculating(), because the listener can change
   // max_iterations when a calculation finishes.
   int max_iterations = calculation_coords.max_iterations;
+  auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = new_coords;
   calculation_coords.max_iterations = max_iterations;
+  calculation_coords.pixel_aspect = pixel_aspect;
   if (calculation_coords.max_iterations < min_iterations)
     calculation_coords.max_iterations = min_iterations;
 
