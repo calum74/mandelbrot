@@ -169,21 +169,28 @@ void test_view() {
   view.set_size(64, 32);
   view.set_fractal(mandelbrot_fractal, true, false);
 
-  // Nothing happens at the initial position
-  auto initial = view.get_coords();
-  assert(!view.zoom_at_rotational_center());
-  assert(!view.is_animating());
-  assert(view.get_coords().x == initial.x && view.get_coords().r == initial.r);
-
-  // Nothing happens for fractals without a power
+  assert(view.get_fractal_power() == 2);
   view.set_fractal(mandeldrop_fractal, true, false);
-  assert(!view.zoom_at_rotational_center());
-
+  assert(view.get_fractal_power() == 0);
   view.set_fractal(mandelbrot_fractal, true, false);
+
   auto coords = get_coords(examples[0]);
   auto center = find(coords, 2);
+
+  // Nothing happens if the view has changed since looking for the center
+  for (auto moved : {coords.zoom(0.5), coords.scroll(64, 32, 1, 0),
+                     coords.scroll(64, 32, 0, 1)}) {
+    view.set_coords(moved, false);
+    assert(!view.zoom_to(coords, *center));
+    assert(!view.is_animating());
+    auto &c = view.get_coords();
+    assert(c.x == moved.x && c.y == moved.y && c.r == moved.r);
+  }
+
   view.set_coords(coords, false);
-  assert(view.zoom_at_rotational_center());
+  fractals::view_coords from;
+  assert(view.copy_coords(from, false));
+  assert(view.zoom_to(from, *center));
   auto deadline = std::chrono::steady_clock::now() + 20s;
   while (!listener.animation_done) {
     assert(std::chrono::steady_clock::now() < deadline);

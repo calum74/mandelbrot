@@ -64,8 +64,6 @@ public:
   // Can be called from any thread at any time, and does not block
   calculation_progress get_progress() const;
 
-  void get_orbit(int x, int y, displayed_orbit & orbit, std::atomic<bool> & stop) const;
-
   void increase_iterations();
   void decrease_iterations();
   void set_max_iterations(int n);

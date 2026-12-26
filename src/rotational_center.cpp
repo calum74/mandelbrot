@@ -21,6 +21,7 @@
 #include "rotational_center.hpp"
 #include "mandelbrot_calculation.hpp"
 #include "orbit.hpp"
+#include "select_precision.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -256,47 +257,12 @@ std::optional<view_coords> find_center(const view_coords &coords,
   return std::nullopt;
 }
 
-// Finds the lowest precision that can represent points in the view
-template <int N, int Precision, int... Precisions>
-std::optional<view_coords> find_center_with_precision(
-    const view_coords &coords, int required, std::atomic<bool> &stop) {
-  if constexpr (sizeof...(Precisions) > 0) {
-    if (required > Precision)
-      return find_center_with_precision<N, Precisions...>(coords, required,
-                                                          stop);
-  }
-  return find_center<N, Precision>(coords, stop);
-}
-
-template <int N>
-std::optional<view_coords> find_center(const view_coords &coords,
-                                       std::atomic<bool> &stop) {
-  int required = 64 - coords.radius().ln_r() / std::log(2.0);
-  return find_center_with_precision<N, 128, 256, 640, 1024, 2048, 4096>(
-      coords, required, stop);
-}
 } // namespace
 
 std::optional<fractals::view_coords>
 fractals::find_rotational_center(const view_coords &coords, int power,
                                  std::atomic<bool> &stop) {
-  if (coords.r <= 0)
-    return std::nullopt;
-
-  switch (power) {
-  case 2:
-    return find_center<2>(coords, stop);
-  case 3:
-    return find_center<3>(coords, stop);
-  case 4:
-    return find_center<4>(coords, stop);
-  case 5:
-    return find_center<5>(coords, stop);
-  case 6:
-    return find_center<6>(coords, stop);
-  case 7:
-    return find_center<7>(coords, stop);
-  default:
-    return std::nullopt;
-  }
+  return select_precision(coords, power, [&]<int N, int Precision>() {
+    return find_center<N, Precision>(coords, stop);
+  });
 }

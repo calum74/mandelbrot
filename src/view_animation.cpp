@@ -1,5 +1,4 @@
 #include "view_animation.hpp"
-#include "rotational_center.hpp"
 
 #include <algorithm>
 
@@ -274,13 +273,27 @@ void fractals::view_animation::smooth_zoom_at_cursor(int x, int y) {
   view.animate_to(x, y, zoom_step_duration, false);
 }
 
-bool fractals::view_animation::zoom_at_rotational_center() {
+bool fractals::view_animation::copy_coords(view_coords &out,
+                                          bool wait) const {
+  std::unique_lock<std::mutex> lock(mutex, std::defer_lock);
+  if (wait)
+    lock.lock();
+  else if (!lock.try_lock())
+    return false;
+  out = view.get_coords();
+  return true;
+}
+
+int fractals::view_animation::get_fractal_power() const {
+  return view.get_fractal_power();
+}
+
+bool fractals::view_animation::zoom_to(const view_coords &from,
+                                       view_coords center) {
   std::unique_lock<std::mutex> lock(mutex);
 
-  std::atomic<bool> stop = false;
-  auto center = find_rotational_center(view.get_coords(),
-                                       view.get_fractal_power(), stop);
-  if (!center)
+  auto &current = view.get_coords();
+  if (current.x != from.x || current.y != from.y || current.r != from.r)
     return false;
 
   if (mode != animation::none) {
@@ -289,8 +302,8 @@ bool fractals::view_animation::zoom_at_rotational_center() {
   }
 
   // The radius can change when stopping the animation
-  center->r = view.get_coords().r * 0.5;
-  view.animate_to(*center, zoom_step_duration, false);
+  center.r = view.get_coords().r * 0.5;
+  view.animate_to(center, zoom_step_duration, false);
   return true;
 }
 
@@ -309,9 +322,4 @@ void fractals::view_animation::navigate_randomly() {
 
 bool fractals::view_animation::fully_calculated() const {
   return view.fully_calculated();
-}
-
-void fractals::view_animation::get_orbit(int x, int y, displayed_orbit & orbit, std::atomic<bool> & stop) const
-{
-  view.get_orbit(x, y, orbit, stop);
 }

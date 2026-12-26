@@ -18,9 +18,9 @@ public:
   // Starts a single-step zoom at the cursor, or aborts the current animation
   void smooth_zoom_at_cursor(int x, int y);
 
-  // Moves to the center of rotational symmetry and zooms in x2. Does nothing
-  // and returns false if there isn't one.
-  bool zoom_at_rotational_center();
+  // Moves to a new center and zooms in x2. `from` is the view that `center` was
+  // calculated for. Does nothing and returns false if the view has since moved.
+  bool zoom_to(const view_coords &from, view_coords center);
 
   void scroll(int dx, int dy);
 
@@ -44,6 +44,11 @@ public:
   void animate_to(int x, int y, std::chrono::duration<double> duration,
                   bool wait_for_completion);
   const view_coords &get_coords() const;
+
+  // Copies the current coordinates, without them being changed by an animation
+  // at the same time. If `wait` is false, this never blocks but returns false if
+  // the coordinates are currently being changed.
+  bool copy_coords(view_coords &out, bool wait) const;
   void set_coords(const view_coords &, bool recalculate);
 
   void set_max_iterations(int);
@@ -54,13 +59,14 @@ public:
   std::string get_fractal_name() const;
   std::string get_fractal_family() const;
 
+  // The value of n if the fractal is z -> z^n + c, otherwise 0.
+  int get_fractal_power() const;
+
   void set_size(int w, int h);
 
   view_coords initial_coords() const;
   const calculation_metrics &get_metrics() const;
   calculation_progress get_progress() const;
-
-  void get_orbit(int x, int y, displayed_orbit &orbit, std::atomic<bool> & stop) const;
 
   // Deleteme!
   void animate_to_center(std::chrono::duration<double> duration,
@@ -84,7 +90,7 @@ private:
   view_listener &listener;
 
   std::future<void> animation_loop_thread;
-  std::mutex mutex;
+  mutable std::mutex mutex;
   std::condition_variable animation_variable;
   numbers::radius zoom_limit;
   int zoom_limit_iterations = 0; // The iterations needed at zoom_limit

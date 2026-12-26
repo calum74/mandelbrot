@@ -113,31 +113,6 @@ public:
     return z.iteration() + 1 - nu;
   }
 
-  void get_orbit(int x, int y, fractals::displayed_orbit &output,
-                 std::atomic<bool> &stop) const override {
-
-    mandelbrot::basic_orbit<HighPrecisionType, Calculation> orbit(
-        HighPrecisionType{coords.get_x(x), coords.get_y(y)});
-
-    output.clear();
-    for (int iteration = 0;
-         !mandelbrot::escaped(*orbit) && iteration < max_iterations && !stop;
-         ++iteration) {
-      ++orbit;
-
-      auto delta = numbers::number_cast<DeltaType>(orbit.distance());
-      auto max_norm = coords.w * coords.h; // Not correct
-
-      if (numbers::norm(delta) < max_norm) {
-        auto p = *orbit;
-        auto x = coords.to_x(numbers::real_part(p));
-        auto y = coords.to_y(numbers::imag_part(p));
-        if(x>=0 && y>=0)
-          output.push_back({x,y, iteration});
-      }
-    }
-  }
-
 private:
   // The maxumum number of iterations / bailout value.
   int max_iterations;
