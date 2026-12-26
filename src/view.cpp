@@ -4,6 +4,8 @@
 #include "percentile.hpp"
 #include "view_listener.hpp"
 
+#include <cmath>
+
 using namespace std::literals::chrono_literals;
 
 fractals::view::view() : listener{}, animating(false) {
@@ -241,8 +243,8 @@ bool fractals::view::valid() const {
 
 void fractals::view::animate_to(int x, int y,
                                 std::chrono::duration<double> duration,
-                                bool wait, bool lock_center, double ratio,
-                                int min_iterations) {
+                                bool wait, const view_coords &new_coords,
+                                double ratio, int min_iterations) {
 
   previous_values_are_fully_evaluated =
       metrics.fully_evaluated || calculation_completed;
@@ -266,12 +268,12 @@ void fractals::view::animate_to(int x, int y,
   double r = ratio;
   animation_start_ln_r = calculation_coords.radius().ln_r();
   displayed_ln_r = animation_start_ln_r;
-  calculation_coords =
-      lock_center ? calculation_coords.zoom(r)
-                  : calculation_coords.zoom(r, width(), height(), x, y);
 
   // Do this after stop_calculating(), because the listener can change
   // max_iterations when a calculation finishes.
+  int max_iterations = calculation_coords.max_iterations;
+  calculation_coords = new_coords;
+  calculation_coords.max_iterations = max_iterations;
   if (calculation_coords.max_iterations < min_iterations)
     calculation_coords.max_iterations = min_iterations;
 
@@ -290,14 +292,30 @@ void fractals::view::animate_to(int x, int y,
 void fractals::view::animate_to(int x, int y,
                                 std::chrono::duration<double> duration,
                                 bool wait) {
-  animate_to(x, y, duration, wait, false, 0.5);
+  animate_to(x, y, duration, wait,
+             calculation_coords.zoom(0.5, width(), height(), x, y), 0.5);
+}
+
+void fractals::view::animate_to(const view_coords &new_coords,
+                                std::chrono::duration<double> duration,
+                                bool wait) {
+  double ratio = (new_coords.radius() / calculation_coords.radius()).to_double();
+
+  // Find the point (x,y) that stays in the same place during the zoom, given
+  // that the center of the new view is currently displayed at (p.x,p.y). This
+  // point can be outside of the view.
+  auto p = calculation_coords.map_point(width(), height(), new_coords);
+  double x = (p.x - ratio * width() / 2) / (1 - ratio);
+  double y = (p.y - ratio * height() / 2) / (1 - ratio);
+
+  animate_to(std::lround(x), std::lround(y), duration, wait, new_coords, ratio);
 }
 
 void fractals::view::animate_to_center(std::chrono::duration<double> duration,
                                        bool wait, double ratio,
                                        int min_iterations) {
-  animate_to(width() / 2, height() / 2, duration, wait, true, ratio,
-             min_iterations);
+  animate_to(width() / 2, height() / 2, duration, wait,
+             calculation_coords.zoom(ratio), ratio, min_iterations);
 }
 
 void fractals::view::zoom(int x, int y, double r) {
@@ -412,6 +430,8 @@ fractals::calculation_progress fractals::view::get_progress() const {
 fractals::view_coords fractals::view::initial_coords() const {
   return fractal->initial_coords();
 }
+
+int fractals::view::get_fractal_power() const { return fractal->power(); }
 
 std::string fractals::view::get_fractal_name() const { return fractal->name(); }
 

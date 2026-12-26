@@ -67,6 +67,9 @@ public:
 
   // Queries whether the given coordinates are valid for this fractal type.
   virtual bool valid_for(const view_coords &c) const = 0;
+
+  // The value of n if this fractal is z -> z^n + c, otherwise 0.
+  virtual int power() const { return 0; }
 };
 
 } // namespace fractals

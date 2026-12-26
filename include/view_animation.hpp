@@ -18,6 +18,10 @@ public:
   // Starts a single-step zoom at the cursor, or aborts the current animation
   void smooth_zoom_at_cursor(int x, int y);
 
+  // Moves to the center of rotational symmetry and zooms in x2. Does nothing
+  // and returns false if there isn't one.
+  bool zoom_at_rotational_center();
+
   void scroll(int dx, int dy);
 
   void zoom(int x, int y, double ratio);

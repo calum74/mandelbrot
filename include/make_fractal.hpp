@@ -20,6 +20,13 @@ public:
 
   std::string family() const override { return family_; }
 
+  int power() const override {
+    if constexpr (requires { T::power; })
+      return T::power;
+    else
+      return 0;
+  }
+
   std::shared_ptr<fractal_calculation>
   create(const view_coords &c, int x, int y,
          std::atomic<bool> &stop) const override {
@@ -61,6 +68,13 @@ public:
   std::string name() const override { return name_; }
 
   std::string family() const override { return family_; }
+
+  int power() const override {
+    if constexpr (requires { T::power; })
+      return T::power;
+    else
+      return 0;
+  }
 
   bool valid_for(const view_coords &c) const override {
     return T::valid_for(c);

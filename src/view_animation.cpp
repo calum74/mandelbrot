@@ -1,4 +1,5 @@
 #include "view_animation.hpp"
+#include "rotational_center.hpp"
 
 #include <algorithm>
 
@@ -271,6 +272,26 @@ void fractals::view_animation::smooth_zoom_at_cursor(int x, int y) {
     view.stop_current_animation_and_set_as_current();
   }
   view.animate_to(x, y, zoom_step_duration, false);
+}
+
+bool fractals::view_animation::zoom_at_rotational_center() {
+  std::unique_lock<std::mutex> lock(mutex);
+
+  std::atomic<bool> stop = false;
+  auto center = find_rotational_center(view.get_coords(),
+                                       view.get_fractal_power(), stop);
+  if (!center)
+    return false;
+
+  if (mode != animation::none) {
+    mode = animation::none;
+    view.stop_current_animation_and_set_as_current();
+  }
+
+  // The radius can change when stopping the animation
+  center->r = view.get_coords().r * 0.5;
+  view.animate_to(*center, zoom_step_duration, false);
+  return true;
 }
 
 void fractals::view_animation::navigate_randomly() {

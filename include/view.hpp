@@ -41,6 +41,12 @@ public:
                          bool wait_for_completion, double ratio,
                          int min_iterations = 0);
 
+  // Performs a smooth zoom to the given coordinates, which must have a smaller
+  // radius than the current view.
+  void animate_to(const view_coords &new_coords,
+                  std::chrono::duration<double> duration,
+                  bool wait_for_completion);
+
   // Performs an instant zoom in or out to the given point
   // Cancels any animations in progress
   void zoom(int x, int y, double ratio);
@@ -68,6 +74,9 @@ public:
   std::string get_fractal_name() const;
   std::string get_fractal_family() const;
   view_coords initial_coords() const;
+
+  // The value of n if the fractal is z -> z^n + c, otherwise 0.
+  int get_fractal_power() const;
 
   int width() const { return values.width(); }
   int height() const { return values.height(); }
@@ -144,9 +153,10 @@ private:
   bool valid() const;
 
   void freeze_current_view();
+  // Zooms by `ratio` around the fixed point (x,y), to `new_coords`.
   void animate_to(int x, int y, std::chrono::duration<double> duration,
-    bool wait_for_completion, bool lock_center, double ratio,
-    int min_iterations = 0);
+                  bool wait_for_completion, const view_coords &new_coords,
+                  double ratio, int min_iterations = 0);
 
 };
 

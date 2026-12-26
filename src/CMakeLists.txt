@@ -13,6 +13,7 @@ add_library(mandelbrot
     mandeldrop.cpp
     radius.cpp
     rendering_sequence.cpp
+    rotational_center.cpp
     shader.cpp
     shader_impl.cpp
     view.cpp

@@ -22,6 +22,8 @@ public:
   using reference_orbit_type =
       mandelbrot::basic_orbit<HighPrecisionType, Calculation>;
 
+  static constexpr int power = Calculation::order;
+
   HighPrecisionType center;
 
   void initialize(const view_coords &c, int w, int h,

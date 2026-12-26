@@ -1,6 +1,7 @@
 #include "view_coords.hpp"
 #include "view_parameters.hpp"
 #include "numbers/high_precision_real.hpp"
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 
@@ -138,11 +139,12 @@ numbers::radius fractals::view_coords::radius() const {
 fractals::mapped_point
 fractals::view_coords::map_point(int w, int h, const view_coords &p) const {
 
-  // !! Use exponents here
-  auto dx = (p.x - x).to_double();
-  auto dy = (p.y - y).to_double();
-  auto dr = r.to_double();
-  auto point_size = (w > h ? double(h) / (2.0 * dr) : double(w) / (2.0 * dr));
+  // These can be too small for a double
+  using real_type = numbers::high_exponent_double;
+  auto dr = numbers::number_cast<real_type>(r);
+  auto dx = (numbers::number_cast<real_type>(p.x - x) / dr).to_double();
+  auto dy = (numbers::number_cast<real_type>(p.y - y) / dr).to_double();
+  auto scale = std::min(w, h) / 2.0;
 
-  return {w / 2 + point_size * dx, h / 2 - point_size * dy, radius() / p.radius()};
+  return {w / 2.0 + scale * dx, h / 2.0 - scale * dy, radius() / p.radius()};
 }
