@@ -265,6 +265,11 @@ public:
     return (*reference)[j] + number_cast<value_type>(epsilon);
   }
 
+  // The value of the orbit, for when it could be too close to 0 for value_type
+  epsilon_type small_value() const {
+    return number_cast<epsilon_type>((*reference)[j]) + epsilon;
+  }
+
   perturbation_orbit &operator++() {
 
     epsilon = calculation::step_epsilon((*reference)[j], epsilon, delta);

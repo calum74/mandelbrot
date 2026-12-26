@@ -111,6 +111,8 @@ private:
         dz = step_derivative<N>(z, dz);
         epsilon =
             normalize(calculation::step_epsilon(reference[i], epsilon, c));
+        if (stop)
+          return std::nullopt;
       }
       if (numbers::norm(dz) == real_type(0))
         return std::nullopt;
@@ -174,7 +176,7 @@ private:
 
     delta_type epsilon1{0, 0}, epsilon2{0, 0}, dz{0, 0};
 
-    for (int n = 0, i = 0; n < 2 * period; ++n) {
+    for (int n = 0, i = 0; n < 2 * period && !stop; ++n) {
       dz = step_derivative<N>(to_delta(reference[i]) + epsilon1, dz);
       epsilon1 =
           normalize(calculation::step_epsilon(reference[i], epsilon1, c1));

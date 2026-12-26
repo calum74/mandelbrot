@@ -16,6 +16,9 @@ struct calculation_metrics {
   double p999, p9999;
   int p9999_x, p9999_y;
   std::uint64_t points_calculated;
+
+  // How many of `points_calculated` were copied from a symmetrical pixel
+  std::uint64_t points_copied;
   std::uint64_t non_black_points;
   double seconds_per_point;
 

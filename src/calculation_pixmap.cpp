@@ -1,27 +1,53 @@
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
 #include <cassert>
+#include <cmath>
+#include <limits>
 
 fractals::calculation_pixmap::calculation_pixmap(
-    view_pixmap &pm, int stride, fractal_calculation &calculation)
+    view_pixmap &pm, int stride, fractal_calculation &calculation,
+    std::optional<pixel_symmetry> sym)
     : pixels(pm), async_rendering_sequence(pm.width(), pm.height(), stride),
-      calculation(calculation) {
+      calculation(calculation), symmetry(std::move(sym)) {
 
   min_depth = 0;
   max_depth = 0;
   points_calculated = 0;
+  points_copied = 0;
+
+  if (symmetry) {
+    copies = std::vector<std::atomic<double>>(pm.size());
+    for (auto &c : copies)
+      c.store(std::numeric_limits<double>::quiet_NaN(),
+              std::memory_order_relaxed);
+  }
 }
 
 void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
 
   double depth;
+  bool copied = false;
   if (pixels(x, y).error == 0) {
     depth = pixels(x, y).value;
   } else {
     ++points_calculated;
-    depth = calculation.calculate(x, y);
+    depth = symmetry ? copies[x + y * pixels.width()].load(
+                           std::memory_order_relaxed)
+                     : std::numeric_limits<double>::quiet_NaN();
+    if (std::isnan(depth))
+      depth = calculation.calculate(x, y);
+    else {
+      ++points_copied;
+      copied = true;
+    }
     pixels(x, y) = {depth, 0};
   }
+
+  // If this was copied then so were the others
+  if (symmetry && !copied)
+    symmetry->for_each_copy(x, y, [&](int x2, int y2) {
+      copies[x2 + y2 * pixels.width()].store(depth, std::memory_order_relaxed);
+    });
 
   if (depth > 0) {
     // Technically this is a race condition

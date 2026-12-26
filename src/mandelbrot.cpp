@@ -43,6 +43,7 @@ public:
     coords = new_coords;
     ref_x = w / 2;
     ref_y = h / 2;
+    shift_x = shift_y = 0;
 
     if (stop)
       return;
@@ -91,10 +92,8 @@ public:
   // Look up the actual coordinates (or in this case, the delta from the
   // center (ref_x, ref_y)) from the plane.
   double calculate(int x, int y) const override {
-    DeltaType delta = {coords.dx * DeltaReal(x - ref_x),
-                       coords.dy * DeltaReal(y - ref_y)};
-
-    auto z = orbits.lookup(delta, max_iterations, true);
+    auto z = orbits.lookup(get_delta(x + shift_x, y + shift_y), max_iterations,
+                           true);
 
     points_calculated++;
     skipped_iterations += z.iteration();
@@ -113,7 +112,54 @@ public:
     return z.iteration() + 1 - nu;
   }
 
+  void set_grid_shift(double x, double y) override {
+    shift_x = x;
+    shift_y = y;
+  }
+
+  double distance_between_matches(double x1, double y1, double x2, double y2,
+                                  std::atomic<bool> &stop) const override {
+    auto z1 = orbits.lookup(get_delta(x1, y1), max_iterations, false);
+    auto z2 = orbits.lookup(get_delta(x2, y2), max_iterations, false);
+
+    // The derivative of z2, relative to its position in pixels
+    const DeltaType pixel{coords.dx, DeltaReal(0)};
+    DeltaType derivative{};
+    double result = std::numeric_limits<double>::infinity();
+
+    // When the orbits have merged, the distance between them divided by the
+    // derivative is the distance between the points. The orbits can separate
+    // and merge several times, but only the last time matters.
+    constexpr double merged = 1e-3;
+    while (!stop && z2.iteration() < max_iterations) {
+      derivative = numbers::normalize(
+          DeltaType{DeltaReal(power), DeltaReal(0)} *
+              numbers::pow<power - 1>(z2.small_value()) *
+              derivative +
+          pixel);
+      ++z1;
+      ++z2;
+      auto difference = *z1 - *z2;
+      auto difference_norm = numbers::norm(difference);
+      if (difference_norm < merged * merged) {
+        auto n = numbers::norm(derivative);
+        // This can underflow
+        if (n > DeltaReal(0))
+          result = std::sqrt(numbers::number_cast<double>(
+              numbers::number_cast<DeltaReal>(difference_norm) / n));
+      }
+      if (mandelbrot::escaped(*z1) || mandelbrot::escaped(*z2))
+        break;
+    }
+    return result;
+  }
+
 private:
+  // The position of a pixel relative to the reference orbit
+  DeltaType get_delta(double x, double y) const {
+    return {coords.dx * DeltaReal(x - ref_x), coords.dy * DeltaReal(y - ref_y)};
+  }
+
   // The maxumum number of iterations / bailout value.
   int max_iterations;
 
@@ -123,6 +169,9 @@ private:
   // Where in the image the reference orbit is.
   // Currently always at the center of the image.
   int ref_x, ref_y;
+
+  // See set_grid_shift()
+  double shift_x = 0, shift_y = 0;
 
   // The calculated reference orbit, together with Taylor series terms for the
   // epsilon/dz for each iteration.

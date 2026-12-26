@@ -74,6 +74,9 @@ public:
   void values_changed() override;
   void enable_auto_depth(bool enabled);
   void set_threading(int);
+
+  // Whether to copy pixels in symmetrical views. Recalculates the image.
+  void enable_symmetry(bool enabled);
   void get_depth_range(double&, double&, double&) const;
   bool fully_calculated() const;
   calculation_progress get_progress() const;

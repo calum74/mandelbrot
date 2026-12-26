@@ -2,8 +2,10 @@
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
 #include "percentile.hpp"
+#include "rotational_center.hpp"
 #include "view_listener.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace std::literals::chrono_literals;
@@ -31,9 +33,10 @@ struct fractals::view::my_calculation_pixmap
     : public fractals::calculation_pixmap {
   fractals::view &view;
 
-  my_calculation_pixmap(fractals::view &v)
+  my_calculation_pixmap(fractals::view &v,
+                        std::optional<pixel_symmetry> symmetry)
       : fractals::calculation_pixmap(v.current_calculation_values, 16,
-                                     *v.calculation),
+                                     *v.calculation, std::move(symmetry)),
         view(v) {}
 
   void calculate_point(int x, int y, int stride) override {
@@ -68,16 +71,14 @@ void fractals::view::start_calculating() {
                                     calculation_coords.max_iterations);
     }
 
-    calculation = fractal->create(calculation_coords, width(), height(),
-                                  stop_calculation);
-
-    my_calculation_pixmap pm(*this);
+    my_calculation_pixmap pm(*this, create_calculation());
     points_start_time =
         std::chrono::steady_clock::now().time_since_epoch().count();
     pm.calculate(calculation_threads, stop_calculation);
     calculating = false;
 
     metrics.fully_evaluated = calculation_completed;
+    metrics.points_copied = pm.points_copied;
 
     std::chrono::duration<double> duration =
         std::chrono::system_clock::now() - start_time;
@@ -103,6 +104,105 @@ void fractals::view::start_calculating() {
       listener->animation_finished(metrics);
     }
   });
+}
+
+std::optional<fractals::pixel_symmetry> fractals::view::create_calculation() {
+  // The symmetry is worth finding if it saves at least this much
+  constexpr double min_saving = 0.05;
+  // Don't look for a better center if the previous one saves this much
+  constexpr double good_saving = 0.25;
+  // How long to wait for the center after everything else is ready, relative to
+  // the expected time to calculate the image
+  constexpr double max_wait = 0.01;
+
+  const int w = width(), h = height(), power = fractal->power();
+  // This can be updated by the listener
+  const auto coords = calculation_coords;
+
+  // If we are keeping any values, then we need to use the same grid
+  std::optional<pixel_symmetry::grid_shift> shift;
+  const auto missing_points = std::count_if(
+      current_calculation_values.begin(), current_calculation_values.end(),
+      [](auto &p) { return p.error != 0; });
+  if (missing_points < current_calculation_values.size())
+    shift = grid_shift;
+
+  const bool enabled = symmetry_enabled && pixel_symmetry::possible(power);
+
+  std::optional<mapped_point> previous;
+  if (enabled && symmetry_center) {
+    previous = coords.map_point(w, h, *symmetry_center);
+    if (!(previous->x >= 0 && previous->x < w && previous->y >= 0 &&
+          previous->y < h))
+      previous.reset();
+  }
+
+  // Look for the center at the same time as calculating the reference orbit
+  std::atomic<bool> stop_search = false;
+  std::future<std::optional<view_coords>> search;
+  auto start_search = [&] {
+    search = std::async(std::launch::async, [&] {
+      return find_rotational_center(coords, power, stop_search);
+    });
+  };
+  if (enabled && !previous)
+    start_search();
+
+  calculation = fractal->create(coords, w, h, stop_calculation);
+
+  std::optional<pixel_symmetry> result;
+  double saving = min_saving;
+  auto try_center = [&](const mapped_point &center) {
+    auto symmetry = pixel_symmetry::find(
+        *calculation, w, h, center.x, center.y, power, coords.pixel_aspect,
+        shift, calculation_threads, stop_calculation);
+    if (!symmetry || symmetry->saving() < saving)
+      return false;
+    saving = symmetry->saving();
+    result = std::move(symmetry);
+    return true;
+  };
+
+  if (previous && !stop_calculation) {
+    try_center(*previous);
+    if (!result || saving < good_saving)
+      start_search();
+  }
+
+  if (search.valid()) {
+    auto start = std::chrono::steady_clock::now();
+    auto deadline = start;
+    if (search.wait_for(0ms) != std::future_status::ready) {
+      // Calculate a few points to estimate how long the image will take
+      constexpr int samples = 6;
+      for (int j = 0; j < samples; ++j)
+        for (int i = 0; i < samples && !stop_calculation; ++i)
+          calculation->calculate((2 * i + 1) * w / (2 * samples),
+                                 (2 * j + 1) * h / (2 * samples));
+      auto now = std::chrono::steady_clock::now();
+      deadline =
+          now + std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    (now - start) * (max_wait * missing_points /
+                                     (samples * samples * calculation_threads)));
+    }
+    while (!stop_calculation && std::chrono::steady_clock::now() < deadline &&
+           search.wait_for(1ms) != std::future_status::ready)
+      ;
+    stop_search = true;
+    if (auto center = search.get(); center && !stop_calculation)
+      if (try_center(coords.map_point(w, h, *center)))
+        symmetry_center = center;
+  }
+
+  auto new_shift = result  ? result->shift()
+                   : shift ? *shift
+                           : pixel_symmetry::grid_shift{};
+  calculation->set_grid_shift(new_shift.x, new_shift.y);
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    grid_shift = new_shift;
+  }
+  return result;
 }
 
 void fractals::view::stop_animating() {
@@ -139,9 +239,18 @@ void fractals::view::animation_thread() {
           (wait_for_calculation_to_complete && !calculation_completed);
 
       if (still_animating) {
+        // The new pixels can be shifted by a different amount, so move there
+        // gradually to avoid a jump at the end.
+        double progress =
+            (1.0 - rendered_zoom_ratio) / (1.0 - current_step_ratio);
+        double shift_x =
+            current_step_ratio * grid_shift.x - previous_grid_shift.x;
+        double shift_y =
+            current_step_ratio * grid_shift.y - previous_grid_shift.y;
         map_values(previous_calculation_values, values,
-                   zoom_x * (1.0 - rendered_zoom_ratio),
-                   zoom_y * (1.0 - rendered_zoom_ratio), rendered_zoom_ratio);
+                   zoom_x * (1.0 - rendered_zoom_ratio) + progress * shift_x,
+                   zoom_y * (1.0 - rendered_zoom_ratio) + progress * shift_y,
+                   rendered_zoom_ratio);
         displayed_values_are_fully_evaluated =
             previous_values_are_fully_evaluated;
       } else {
@@ -213,6 +322,10 @@ void fractals::view::set_threading(int n) {
   calculation_threads = n > 0 ? n : std::thread::hardware_concurrency();
 }
 
+void fractals::view::enable_symmetry(bool enabled) {
+  symmetry_enabled = enabled;
+}
+
 void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
                                  bool recalculate) {
   if (!init_coords && f.name() == get_fractal_name())
@@ -223,6 +336,7 @@ void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
   stop_calculating();
 
   fractal = f.create();
+  symmetry_center.reset();
   if (init_coords)
     set_coords(fractal->initial_coords(), recalculate);
   else if (recalculate)
@@ -261,6 +375,9 @@ void fractals::view::animate_to(int x, int y,
   stop_animating();
 
   previous_calculation_values = current_calculation_values;
+  // The new grid isn't known yet
+  previous_grid_shift = grid_shift;
+  grid_shift = {};
 
   animating = true;
   rendered_zoom_ratio = 1;
@@ -289,7 +406,9 @@ void fractals::view::animate_to(int x, int y,
 
   // Seed the current calculation values so that if we abort, we already have
   // some data there already
-  map_values(values, current_calculation_values, x * (1 - r), y * (1 - r), r);
+  map_values(values, current_calculation_values,
+             x * (1 - r) - previous_grid_shift.x,
+             y * (1 - r) - previous_grid_shift.y, r);
 
   // Start the animation thread
   stop_animation = false;
@@ -340,7 +459,8 @@ void fractals::view::zoom(int x, int y, double r) {
 
   calculation_coords = calculation_coords.zoom(r, width(), height(), x, y);
 
-  map_values(values, current_calculation_values, x * (1 - r), y * (1 - r), r);
+  map_values(values, current_calculation_values, x * (1 - r) - grid_shift.x,
+             y * (1 - r) - grid_shift.y, r);
   values = current_calculation_values;
   listener->values_changed();
   start_calculating();
@@ -406,6 +526,8 @@ void fractals::view::stop_current_animation_and_set_as_current() {
       calculation_coords.zoom((1.0 / current_step_ratio) * rendered_zoom_ratio,
                               width(), height(), zoom_x, zoom_y);
   current_calculation_values = values;
+  if (rendered_zoom_ratio == 1.0)
+    grid_shift = previous_grid_shift; // The animation didn't start
   start_calculating();
 }
 

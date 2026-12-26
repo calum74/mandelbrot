@@ -3,6 +3,7 @@
 #include "calculation_progress.hpp"
 #include "fractal.hpp"
 #include "fractal_calculation.hpp"
+#include "pixel_symmetry.hpp"
 #include "pixmap.hpp"
 #include "numbers/radius.hpp"
 #include "view_coords.hpp"
@@ -32,6 +33,14 @@ public:
   void set_listener(view_listener *);
   void set_coords(const view_coords &new_coords, bool recalculate);
   void set_threading(int threads); // 0 for hardware
+
+  // Whether to save time by copying pixels in views with a rotational symmetry.
+  // Takes effect on the next calculation.
+  void enable_symmetry(bool enabled);
+
+  // How far the pixels are from their nominal position. This is less than a
+  // pixel, and only changes when starting a calculation.
+  pixel_symmetry::grid_shift get_grid_shift() const { return grid_shift; }
 
   // Performs a smooth zoom x2 to the specified point.
   void animate_to(int x, int y, std::chrono::duration<double> duration,
@@ -88,6 +97,19 @@ private:
   view_listener *listener;
 
   view_coords calculation_coords; // What we're currently calculating
+
+  std::atomic<bool> symmetry_enabled = true;
+
+  // The last center of symmetry, which is often still the center after zooming.
+  // Only used by the calculation, or when it's stopped.
+  std::optional<view_coords> symmetry_center;
+
+  // The grid shifts of `current_calculation_values` and
+  // `previous_calculation_values`. Written under mutex.
+  pixel_symmetry::grid_shift grid_shift, previous_grid_shift;
+
+  // Creates `calculation`, and finds any symmetry
+  std::optional<pixel_symmetry> create_calculation();
 
   std::future<void> calculation_future;
   std::future<void> animation_future;

@@ -3,6 +3,7 @@
 #include "view_coords.hpp"
 
 #include <atomic>
+#include <limits>
 #include <vector>
 
 namespace fractals {
@@ -31,6 +32,19 @@ public:
 
   virtual void initialize(const view_coords &c, int x, int y,
                           std::atomic<bool> &stop) = 0;
+
+  // Moves all points by a fraction of a pixel, until the next call to
+  // `initialize()`. Must not be called while calculating points.
+  virtual void set_grid_shift(double x, double y) {}
+
+  // Finds how far (in pixels) we need to move the point (x2,y2) so that it has
+  // the same value as (x1,y1), because their orbits merge. Returns infinity if
+  // they are unrelated, or if this isn't implemented. Ignores the grid shift.
+  virtual double distance_between_matches(double x1, double y1, double x2,
+                                          double y2,
+                                          std::atomic<bool> &stop) const {
+    return std::numeric_limits<double>::infinity();
+  }
 };
 
 /*
