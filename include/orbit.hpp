@@ -304,7 +304,7 @@ make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
 }
 
 template <int Precision1 = 10, int Precision2 = 100, complex TermType,
-          unsigned long Terms>
+          std::size_t Terms>
 typename TermType::value_type
 maximum_delta_norm(const std::array<TermType, Terms> &terms) {
   using term_norm = typename TermType::value_type;
@@ -330,7 +330,7 @@ maximum_delta_norm(const std::array<TermType, Terms> &terms) {
   return max_delta_norm;
 }
 
-template <complex DeltaType, complex TermType, unsigned long Terms>
+template <complex DeltaType, complex TermType, std::size_t Terms>
 DeltaType evaluate_epsilon(DeltaType delta,
                            const std::array<TermType, Terms> &terms) {
   TermType d = number_cast<TermType>(delta);

@@ -48,7 +48,7 @@ template <int N> struct calculate_epsilon<N, N> {
 // (A∂ + B∂^2 + C∂^3 ...)
 // and multiply it with the terms from (A∂ + B∂^2 + C∂^3
 // ...)^(seq_remaining-1)
-template <complex TermType, unsigned long Terms>
+template <complex TermType, std::size_t Terms>
 void distribute_terms(int delta_pow, int seq_remaining, TermType f,
                       const std::array<TermType, Terms> &previous,
                       std::array<TermType, Terms> &next) {
@@ -70,7 +70,7 @@ inline int fac(int n) {
   return m;
 }
 
-template <complex TermType, unsigned long Terms, int N>
+template <complex TermType, std::size_t Terms, int N>
 struct calculate_delta_terms {
   static std::array<TermType, Terms>
   calculate(TermType z, const std::array<TermType, Terms> &previous) {
@@ -182,7 +182,7 @@ template <int N> struct mandelbrot_calculation {
   //             ...)^(n-j) )
   //
   // for the next iteration. We equate terms in ∂^n.
-  template <complex OrbitType, complex TermType, unsigned long Terms>
+  template <complex OrbitType, complex TermType, std::size_t Terms>
   static std::array<TermType, Terms>
   delta_terms(const OrbitType &z, const std::array<TermType, Terms> &previous) {
     return detail::calculate_delta_terms<TermType, Terms, N>::calculate(
