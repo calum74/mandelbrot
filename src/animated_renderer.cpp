@@ -136,23 +136,33 @@ void fractals::AnimatedRenderer::resize(int w, int h, double pixel_aspect) {
   view.set_size(w, h, pixel_aspect);
 }
 
-fractals::RGB fractals::AnimatedRenderer::get_colour(int x, int y,
-                                                     bool shadows) const {
+void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
+                                             RGB *row) const {
   auto &values = view.values();
-  auto value = values(x, y).value;
-  if (std::isnan(value))
-    return make_rgb(0, 0, 0); // Not calculated yet
+  const int w = values.width(), h = values.height();
+  const double pixel_aspect = view.get_coords().pixel_aspect;
+  if (w < 2 || h < 2)
+    shadows = false;
 
+  // Locking each pixel separately is slow
   std::unique_lock<std::mutex> lock(palette_mutex);
-  if (!shadows || values.width() < 2 || values.height() < 2)
-    return (*colourMap)(value);
+  const auto &colours = *colourMap;
 
-  // The slope, using the previous pixel at the far edges
-  double dx = x + 1 < values.width() ? values(x + 1, y).value - value
-                                     : value - values(x - 1, y).value;
-  double dy = y + 1 < values.height() ? values(x, y + 1).value - value
-                                      : value - values(x, y - 1).value;
-  return (*colourMap)(value, dx, dy / view.get_coords().pixel_aspect);
+  for (int x = 0; x < w; ++x) {
+    auto value = values(x, y).value;
+    if (std::isnan(value)) {
+      row[x] = make_rgb(0, 0, 0); // Not calculated yet
+    } else if (shadows) {
+      // The slope, using the previous pixel at the far edges
+      double dx = x + 1 < w ? values(x + 1, y).value - value
+                            : value - values(x - 1, y).value;
+      double dy = y + 1 < h ? values(x, y + 1).value - value
+                            : value - values(x, y - 1).value;
+      row[x] = colours(value, dx, dy / pixel_aspect);
+    } else {
+      row[x] = colours(value);
+    }
+  }
 }
 
 void fractals::AnimatedRenderer::recolour_palette() {

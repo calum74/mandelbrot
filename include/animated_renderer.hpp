@@ -49,9 +49,10 @@ public:
   void scroll(int x, int y);
   void resize(int w, int h, double pixel_aspect = 1.0);
 
-  // Gets the colour of a pixel. Shadows can only be drawn once the calculation
-  // has finished, so `shadows` should be fully_calculated().
-  RGB get_colour(int x, int y, bool shadows) const;
+  // Gets the colours of a row of pixels. `row` has one element per column.
+  // Shadows can only be drawn once the calculation has finished, so `shadows`
+  // should be fully_calculated().
+  void get_colours(int y, bool shadows, RGB *row) const;
 
   // Changes to the colours. The display needs to be redrawn afterwards.
   void recolour_palette();
