@@ -1,6 +1,7 @@
 // Tests calculating the orbits that are displayed.
 
 #include "displayed_orbit.hpp"
+#include "orbit.hpp"
 #include "view_parameters.hpp"
 
 #undef NDEBUG
@@ -81,6 +82,44 @@ void compare(const char *name, const fractals::view_coords &coords, int power,
   assert(actual.size() >= min_points);
 }
 
+// Checks that iterate_until_escaped() gives the same result as iterating
+// entirely using a high exponent.
+void test_iterate(double c, int epsilon_exponent, int delta_exponent,
+                  bool expect_escape) {
+  using C = std::complex<double>;
+  using Real = numbers::high_exponent_double;
+  using Delta = std::complex<Real>;
+  constexpr int max_iterations = 20000;
+  constexpr double max_norm = 1 << 16;
+
+  std::atomic<bool> stop = false;
+  auto reference = mandelbrot::make_stored_orbit<C>(
+      mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<2>>(C{c}),
+      2 * max_iterations, stop);
+  mandelbrot::perturbation_orbit<C, Delta, decltype(reference)> expected{
+      reference, Delta{Real{0.7, delta_exponent}, Real{0.6, delta_exponent}}, 0,
+      0, Delta{Real{0.7, epsilon_exponent}, Real{0.6, epsilon_exponent}}};
+  auto actual = expected;
+
+  while (expected.iteration() < max_iterations &&
+         numbers::norm(*expected) <= max_norm)
+    ++expected;
+
+  bool escaped =
+      mandelbrot::iterate_until_escaped(actual, max_iterations, max_norm);
+  assert(escaped == expect_escape);
+  assert(escaped == (numbers::norm(*expected) > max_norm));
+  if (escaped) {
+    assert(actual.iteration() == expected.iteration());
+    assert(std::abs(*actual - *expected) <= 1e-6 * std::abs(*expected));
+  } else {
+    // Epsilon is still tiny, and must not have lost any precision
+    assert(actual.iteration() == expected.iteration());
+    auto difference = numbers::norm(actual.epsilon - expected.epsilon);
+    assert(difference <= Real(1e-20) * numbers::norm(expected.epsilon));
+  }
+}
+
 void test_stop() {
   // The center of the main cardioid never escapes
   fractals::view_coords coords{0.0, 0.0, 1e-3, 2000000000};
@@ -112,6 +151,15 @@ int main() {
   // Unsupported fractals
   assert(orbit(hairball, 0, 150, 100).empty());
   assert(orbit(hairball, 8, 150, 100).empty());
+
+  // Epsilon grows from far below the range of a double
+  test_iterate(-1.9, -3000, -3000, true);
+  test_iterate(-1.9, -900, -3000, true);
+  test_iterate(-1.9, -100, -100, true);
+  // Epsilon is squared when the reference orbit returns to 0, so it repeatedly
+  // shrinks out of the range of a double
+  test_iterate(-1, -500, -3000, false);
+  test_iterate(-1, -790, -1200, false);
 
   test_stop();
   return 0;

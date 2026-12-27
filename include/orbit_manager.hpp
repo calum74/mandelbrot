@@ -42,27 +42,36 @@ class orbit_manager {
       typename cluster_type::secondary_reference_type;
 
 private:
+  // Calculates an orbit relative to the primary orbit.
+  static std::shared_ptr<secondary_orbit>
+  make_series(const primary_orbit_type &primary, DeltaType delta,
+              int max_iterations, std::atomic<bool> &stop) {
+    return std::make_shared<secondary_orbit>(
+        delta, secondary_orbit_type{secondary_reference_type{primary, delta},
+                                    max_iterations, stop});
+  }
+
   // Seeds the orbit_manager completely from scratch.
   // In this case, the entire reference orbit needs to be computed
   // and the series for this orbit. This could be a bit slow.
+  // Returns the reference orbit, or null if stopped.
   // Not threadsafe
-  void initialize(const HighPrecisionReferenceOrbit &init, int max_iterations,
-                  std::atomic<bool> &stop) {
+  std::unique_ptr<primary_orbit_type>
+  initialize(const HighPrecisionReferenceOrbit &init, int max_iterations,
+             std::atomic<bool> &stop) {
 
-    primary_orbit_type new_primary(init, max_iterations, stop);
-
+    auto new_primary =
+        std::make_unique<primary_orbit_type>(init, max_iterations, stop);
     if (stop)
-      return;
+      return nullptr;
 
-    auto series = std::make_shared<secondary_orbit>(
-        DeltaType{},
-        secondary_orbit_type{secondary_reference_type{new_primary, DeltaType{}},
-                             max_iterations, stop});
+    auto series = make_series(*new_primary, DeltaType{}, max_iterations, stop);
     if (stop)
-      return;
+      return nullptr;
 
     orbit_storage.clear();
     primary_series = std::move(series);
+    return new_primary;
   }
 
 public:
@@ -79,6 +88,7 @@ public:
     // - must be within the current view
     // - has escaped, or
     // - has not escaped, and is sufficiently long
+    std::unique_ptr<primary_orbit_type> new_primary;
     if (!primary_series ||
         numbers::norm(primary_series->delta - delta) >
             numbers::norm(maxDelta) ||
@@ -86,11 +96,13 @@ public:
          primary_series->orbit.size() < max_iterations)) {
       // Unfortunately, recycling the primary orbit isn't always feasible
       // std::cout << "Info: synchronously recalculating primary orbit\n";
-      // Actually calculate the primary orbit extra long to increase probability
-      // of reuse
-      initialize(init, 2 * max_iterations, stop);
-      if (stop)
+      new_primary = initialize(init, max_iterations, stop);
+      if (!new_primary) {
+        // We still have the old orbit, but the center has moved
+        if (primary_series)
+          primary_series->delta = primary_series->delta - delta;
         return;
+      }
       delta = DeltaType{0};
     }
 
@@ -113,9 +125,11 @@ public:
     lookup_width = maxSecondaryOrbits;
     lookup_height = maxSecondaryOrbits;
 
-    orbits_thread = std::async([init, max_iterations, this] {
-      thread_fn(init, max_iterations, stop_orbits_thread);
-    });
+    orbits_thread = std::async(
+        [init, max_iterations, primary = std::move(new_primary), this]() mutable {
+          thread_fn(init, std::move(primary), max_iterations,
+                    stop_orbits_thread);
+        });
   }
 
   ~orbit_manager() { try_stop_orbits_thread(); }
@@ -138,35 +152,52 @@ private:
   // until the orbits are fully populated.
   //
   // init is the true reference orbit at the center of the image
+  // primary is the stored values of init, if we already have them, or null
   // maxDelta is the maximum delta we are expecting (in the positive
   // direction) maxSecondary orbits maximum number of secondary orbits we
   // should compute.
   //
   // For now, only one thread function is available.
   // Threadsafe in one thread
-  void thread_fn(HighPrecisionReferenceOrbit init, int max_iterations,
-                 std::atomic<bool> &stop) {
+  void thread_fn(const HighPrecisionReferenceOrbit &init,
+                 std::unique_ptr<primary_orbit_type> primary,
+                 int max_iterations, std::atomic<bool> &stop) {
 
-    // 1) Compute new primary reference orbit
-    // Make it extra long (*2) so we can recycle it in the next view
-    primary_orbit_type new_primary(init, max_iterations * 2, stop);
+    // 1) Compute new primary reference orbit, unless it's already in use
+    if (!primary) {
+      primary = std::make_unique<primary_orbit_type>(init, max_iterations, stop);
+      if (stop)
+        return;
 
-    if (stop)
-      return;
+      auto series = make_series(*primary, DeltaType{}, max_iterations, stop);
+      if (stop)
+        return;
 
-    auto series = std::make_shared<secondary_orbit>(
-        DeltaType{},
-        secondary_orbit_type{secondary_reference_type{new_primary, DeltaType{}},
-                             max_iterations, stop});
-    if (stop)
-      return;
-
-    primary_series = series;
-    orbit_storage.push_back(series);
-    std::fill(orbit_lookup.begin(), orbit_lookup.end(), primary_series.get());
+      primary_series = series;
+      orbit_storage.push_back(series);
+      std::fill(orbit_lookup.begin(), orbit_lookup.end(), series.get());
+    }
 
     // 2) Populate secondary reference orbits
+    make_secondary_orbits(*primary, max_iterations, stop);
 
+    // 3) If the primary orbit hasn't escaped, make it extra long (*2) so that we
+    // can recycle it in the next view, even if that has more iterations. The
+    // current view doesn't need this, so do it last.
+    if (stop || escaped((*primary)[primary->size() - 1]))
+      return;
+
+    primary->extend(max_iterations * 2, stop);
+    if (stop)
+      return;
+
+    auto series = make_series(*primary, DeltaType{}, max_iterations * 2, stop);
+    if (!stop)
+      primary_series = std::move(series);
+  }
+
+  void make_secondary_orbits(const primary_orbit_type &primary,
+                             int max_iterations, std::atomic<bool> &stop) {
     if (lookup_width == 0 || lookup_height == 0)
       return;
 
@@ -183,10 +214,9 @@ private:
           max_delta.imag() *
               number_cast<DeltaReal>(2.0 * (y + 0.5) / lookup_height - 1.0)};
 
-      auto series = std::make_shared<secondary_orbit>(
-          orbit_delta, secondary_orbit_type{
-                           secondary_reference_type{new_primary, orbit_delta},
-                           max_iterations, stop});
+      auto series = make_series(primary, orbit_delta, max_iterations, stop);
+      if (stop)
+        return;
       orbit_storage.push_back(series);
 
       for (int j = 0; j < stride && y + j < lookup_height; ++j)

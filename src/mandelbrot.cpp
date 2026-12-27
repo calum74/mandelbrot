@@ -34,10 +34,6 @@ public:
     auto new_center = HighPrecisionType{number_cast<HighPrecisionReal>(c.x),
                                         number_cast<HighPrecisionReal>(c.y)};
 
-    auto delta = numbers::number_cast<DeltaType>(new_center - center);
-
-    center = new_center;
-
     fractals::plane<HighPrecisionReal, DeltaReal> new_coords(c, w, h);
 
     coords = new_coords;
@@ -45,8 +41,12 @@ public:
     ref_y = h / 2;
     shift_x = shift_y = 0;
 
+    // If we stop here, then the orbits are still relative to the old center
     if (stop)
       return;
+
+    auto delta = numbers::number_cast<DeltaType>(new_center - center);
+    center = new_center;
 
     reference_orbit_type init(HighPrecisionType{
         coords.x0 + numbers::number_cast<HighPrecisionReal>(coords.dx) *
@@ -97,11 +97,9 @@ public:
 
     points_calculated++;
     skipped_iterations += z.iteration();
-    while (numbers::norm(*z) <= SmallReal(1 << 16)) {
-      if (z.iteration() >= this->max_iterations)
-        return 0;
-      ++z;
-    }
+    if (!mandelbrot::iterate_until_escaped(z, max_iterations,
+                                           SmallReal(1 << 16)))
+      return 0;
 
     total_iterations += z.iteration();
 

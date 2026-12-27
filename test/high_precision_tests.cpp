@@ -1,6 +1,7 @@
 // Tests for high_precision_real, at sizes either side of the transition to
 // Karatsuba multiplication.
 
+#include "numbers/complex_number.hpp"
 #include "numbers/high_precision_real.hpp"
 
 #undef NDEBUG
@@ -218,7 +219,20 @@ template <int Parts> void test() {
   test_text<N>();
 }
 
+template <int Parts> void test_square() {
+  for (int i = 0; i < 1000; ++i) {
+    auto x = make_random<64 * (Parts - 1)>(), y = make_random<64 * (Parts - 1)>();
+    auto s = numbers::square(std::complex<real<Parts>>{x, y});
+    assert_close(s.real(), x * x - y * y, 4 * Parts);
+    assert_close(s.imag(), 2 * (x * y), 4 * Parts);
+  }
+}
+
 int main() {
+  test_square<3>();
+  test_square<11>();
+  test_square<65>();
+
   constexpr int threshold = numbers::detail::high_mul_karatsuba_threshold;
 
   test<2>();

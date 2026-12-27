@@ -35,8 +35,16 @@ namespace numbers
   template <complex C>
   C square(const C &c)
   {
-    return {real_part(c) * real_part(c) - imag_part(c) * imag_part(c),
-            typename C::value_type(2) * real_part(c) * imag_part(c)};
+    if constexpr (fixed_point<typename C::value_type>)
+    {
+      // Multiplication is much slower than addition, so only multiply twice
+      auto ri = real_part(c) * imag_part(c);
+      return {(real_part(c) + imag_part(c)) * (real_part(c) - imag_part(c)),
+              ri + ri};
+    }
+    else
+      return {real_part(c) * real_part(c) - imag_part(c) * imag_part(c),
+              typename C::value_type(2) * real_part(c) * imag_part(c)};
   }
 
   template <typename T>

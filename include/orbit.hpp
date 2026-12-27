@@ -150,14 +150,19 @@ private:
 
 template <complex C, IteratedOrbit Ref> class stored_orbit {
 public:
-  stored_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop) {
-    // Store up to max_iterations or until orbit has escaped
-    // Note that `orbit` is a value type so is reset to the beginning
-    do {
-      values.push_back(number_cast<C>(*orbit));
-      ++orbit;
-    } while (!stop && values.size() <= max_iterations &&
-             !escaped(values.back()));
+  // Store up to max_iterations or until orbit has escaped
+  // Note that `orbit` is a value type so is reset to the beginning
+  stored_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop)
+      : orbit(std::move(orbit)) {
+    push_next();
+    extend(max_iterations, stop);
+  }
+
+  // Continues the calculation up to a larger number of iterations.
+  // Not threadsafe.
+  void extend(int max_iterations, std::atomic<bool> &stop) {
+    while (!stop && values.size() <= max_iterations && !escaped(values.back()))
+      push_next();
   }
 
   using value_type = C;
@@ -171,7 +176,14 @@ public:
   auto size() const { return values.size(); }
 
 private:
+  // The next value to be stored
+  Ref orbit;
   std::vector<value_type> values;
+
+  void push_next() {
+    values.push_back(number_cast<C>(*orbit));
+    ++orbit;
+  }
 };
 
 template <complex C, IteratedOrbit Ref>
@@ -258,6 +270,13 @@ public:
             epsilon_from_current_orbit + epsilon};
   }
 
+  // The same orbit at the same iteration, but using a different type for delta
+  // and epsilon.
+  template <complex D>
+  perturbation_orbit<C, D, ReferenceOrbit> with_delta_type() const {
+    return {*reference, number_cast<D>(delta), n, j, number_cast<D>(epsilon)};
+  }
+
   int iteration() const { return n; }
 
   value_type operator*() const {
@@ -293,7 +312,19 @@ public:
     return *this;
   }
 
+  // Moves to the position of `other`, which must be the same orbit using a
+  // different delta type.
+  template <complex D>
+  void advance_to(const perturbation_orbit<C, D, ReferenceOrbit> &other) {
+    n = other.n;
+    j = other.j;
+    epsilon = number_cast<epsilon_type>(other.epsilon);
+  }
+
 private:
+  template <complex, complex, RandomAccessOrbit>
+  friend class perturbation_orbit;
+
   int n, j;
   delta_type delta;
 
@@ -306,6 +337,68 @@ template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit>
 perturbation_orbit<C, DeltaType, ReferenceOrbit>
 make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
   return {ref, delta};
+}
+
+/*
+  Advances `z` until its norm exceeds `max_norm`, returning true, or until it
+  reaches `max_iterations`, returning false. `z` is only guaranteed to be up to
+  date if it returns true.
+
+  If DeltaType has an extended exponent, then it's only needed while epsilon is
+  tiny. Most iterations have a much larger epsilon, so are calculated using C.
+*/
+template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit>
+bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
+                           int max_iterations,
+                           typename C::value_type max_norm) {
+  if constexpr (std::is_same_v<C, std::complex<double>> &&
+                !std::is_same_v<C, DeltaType>) {
+    // Well above the smallest double (2^-1022), so that anything that underflows
+    // is insignificant. The gap avoids switching back and forth.
+    constexpr int min_exponent = -800;
+    constexpr double min_epsilon = 0x1p-850;
+
+    auto is_large = [](const auto &x) {
+      return x.mantissa() != 0 && x.exponent() > min_exponent;
+    };
+
+    while (numbers::norm(*z) <= max_norm) {
+      if (z.iteration() >= max_iterations)
+        return false;
+
+      if (is_large(z.epsilon.real()) || is_large(z.epsilon.imag())) {
+        auto fast = z.template with_delta_type<C>();
+        while (numbers::norm(*fast) <= max_norm) {
+          if (fast.iteration() >= max_iterations)
+            return false;
+          auto previous = fast;
+          ++fast;
+          if (std::abs(fast.epsilon.real()) + std::abs(fast.epsilon.imag()) <
+              min_epsilon) {
+            // This could have underflowed, so repeat this step using DeltaType
+            fast = previous;
+            break;
+          }
+        }
+
+        // `delta` can underflow in `fast`, so keep the original
+        z.advance_to(fast);
+        if (numbers::norm(*z) > max_norm)
+          return true;
+      }
+      ++z;
+    }
+  } else {
+    // Use a local copy so that it can be kept in registers
+    auto local = z;
+    while (numbers::norm(*local) <= max_norm) {
+      if (local.iteration() >= max_iterations)
+        return false;
+      ++local;
+    }
+    z = local;
+  }
+  return true;
 }
 
 template <int Precision1 = 10, int Precision2 = 100, complex TermType,
@@ -380,7 +473,7 @@ public:
     do {
       get_next();
     } while (!stop && entries.size() <= max_iterations &&
-             !escaped(entries.back().z));
+             !escaped(values.back()));
     // debug_terms();
   }
 
@@ -390,8 +483,8 @@ public:
   }
 
   value_type operator[](int i) const {
-    assert(i >= 0 && i < entries.size());
-    return entries.at(i).z;
+    assert(i >= 0 && i < values.size());
+    return values[i];
   }
 
   auto size() const { return entries.size(); }
@@ -463,23 +556,20 @@ private:
   }
 
 private:
-  // An `Entry` is an orbital value (`z`) and the Taylor series terms
-  // (`terms`) for an iteration.
+  // An `Entry` is the Taylor series terms (`terms`) for an iteration.
   struct Entry {
 
     using delta_norm = typename delta_type::value_type;
     using term_norm = typename term_type::value_type;
 
-    value_type z;
     std::array<typename normalized<term_type>::type, Terms> terms;
     // The maximum delta for this term
     // If we use a delta with a higher norm than this, we risk imprecision and
     // therefore glitches
     delta_norm max_delta_norm = 0;
 
-    Entry(value_type z,
-          const std::array<typename normalized<term_type>::type, Terms> &ts)
-        : z(z), terms(ts) {
+    Entry(const std::array<typename normalized<term_type>::type, Terms> &ts)
+        : terms(ts) {
       // We'll look at the terms in the series to figure out what the maximum
       // size of delta is for this term before imprecision sets in.
       // Each term has a "norm" giving an indication of its size.
@@ -499,10 +589,16 @@ private:
   };
 
   taylor_series_orbit<value_type, term_type, ReferenceOrbit, Terms> reference;
+
+  // The orbital values are stored separately from the (much larger) entries,
+  // because iterating a relative orbit only needs the values, and this is far
+  // better for the cache.
+  std::vector<value_type> values;
   std::vector<Entry> entries;
 
   void get_next() {
-    entries.push_back({number_cast<value_type>(*reference), reference.terms});
+    values.push_back(number_cast<value_type>(*reference));
+    entries.push_back({reference.terms});
     ++reference;
   }
 
