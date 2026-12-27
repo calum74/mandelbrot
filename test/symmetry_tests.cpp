@@ -144,19 +144,18 @@ public:
     condition.notify_one();
   }
 
-  // Waits for a complete calculation
-  fractals::calculation_metrics wait() {
+  // Waits for all of the calculations started since the last call to wait().
+  // The number is needed because an interrupted calculation also finishes, and
+  // can be complete if it was interrupted too late.
+  fractals::calculation_metrics wait(int calculations = 1) {
     std::unique_lock<std::mutex> lock(mutex);
-    bool ok = condition.wait_for(
-        lock, 60s, [&] { return finished > 0 && metrics.fully_evaluated; });
+    bool ok = condition.wait_for(lock, 60s,
+                                 [&] { return finished >= calculations; });
     assert(ok);
+    assert(finished == calculations);
+    assert(metrics.fully_evaluated);
     finished = 0;
     return metrics;
-  }
-
-  void reset() {
-    std::lock_guard<std::mutex> lock(mutex);
-    finished = 0;
   }
 
 private:
@@ -258,6 +257,10 @@ void test_very_deep_depths() {
 
 constexpr int width = 200, height = 140;
 
+// The view only waits briefly for a new center, so on a busy machine it can
+// correctly give up and calculate every pixel. Allow a few attempts.
+constexpr int max_attempts = 20;
+
 // The proportion of pixels that are different to a normal calculation of the
 // same points
 double errors(const fractals::view &view, const fractals::fractal &fractal,
@@ -304,8 +307,8 @@ void test_view() {
   view.set_size(width, height);
 
   enum expected { none, any, best };
-  auto check = [&](const char *name, expected saved) {
-    auto m = listener.wait();
+  auto verify = [&](const char *name, expected saved,
+                    const fractals::calculation_metrics &m) {
     auto shift = view.get_grid_shift();
     double e = errors(view, mandelbrot_fractal, shift.x, shift.y);
     std::cout << name << ": copied " << saving(m) << " of "
@@ -317,16 +320,25 @@ void test_view() {
     if (saved == best)
       assert(saving(m) >
              0.98 * best_saving(view.get_coords(), view.width(), view.height()));
+  };
+  auto check = [&](const char *name, expected saved, int calculations = 1) {
+    auto m = listener.wait(calculations);
+    verify(name, saved, m);
     return m;
   };
 
-  view.set_coords(myosis, true);
-  auto m = check("Symmetrical", best);
+  fractals::calculation_metrics m = {};
+  for (int i = 0; i < max_attempts && m.points_copied == 0; ++i) {
+    // Forget the previous orbits
+    view.set_fractal(mandelbrot_fractal, true, false);
+    view.set_coords(myosis, true);
+    m = listener.wait();
+  }
+  verify("Symmetrical", best, m);
   assert(m.points_calculated == width * height);
   assert(view.get_coords().x == myosis.x && view.get_coords().y == myosis.y);
 
   // Keeps the existing pixels
-  listener.reset();
   view.scroll(7, -5);
   m = check("Scrolled", any);
   assert(m.points_calculated < width * height / 5);
@@ -340,13 +352,13 @@ void test_view() {
   check("Zoomed out", best);
 
   // Interrupted calculations
-  for (int i = 0; i < 30; ++i) {
+  constexpr int interruptions = 30;
+  for (int i = 0; i < interruptions; ++i) {
     view.scroll(i % 3 - 1, 1);
     std::this_thread::sleep_for(std::chrono::milliseconds(i));
   }
-  listener.reset();
   view.scroll(1, 1);
-  check("Interrupted", any);
+  check("Interrupted", any, interruptions + 1);
 
   view.set_size(height, width);
   view.set_coords(myosis, true);
@@ -459,11 +471,17 @@ void test_animation() {
     view.set_size(width, height);
     view.enable_symmetry(symmetry);
     listener.finished = true;
-    view.set_coords(myosis, true);
-    while (!listener.calculated)
-      std::this_thread::sleep_for(1ms);
+    fractals::pixel_symmetry::grid_shift shift0;
+    for (int i = 0; i < max_attempts; ++i) {
+      listener.calculated = false;
+      view.set_coords(myosis, true);
+      while (!listener.calculated)
+        std::this_thread::sleep_for(1ms);
+      shift0 = view.get_grid_shift();
+      if (!symmetry || std::hypot(shift0.x, shift0.y) > 0)
+        break;
+    }
     std::this_thread::sleep_for(20ms);
-    auto shift0 = view.get_grid_shift();
     listener.calculated = false;
     listener.finished = false;
     view.animate_to(zoom_x, zoom_y, 700ms, true);
