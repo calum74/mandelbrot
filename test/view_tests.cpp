@@ -1,6 +1,8 @@
 // Tests the iteration depth when calculations are aborted by an animation.
 
+#include "animated_renderer.hpp"
 #include "fractal_calculation.hpp"
+#include "shader_parameters.hpp"
 #include "view_animation.hpp"
 
 #undef NDEBUG
@@ -130,9 +132,117 @@ void test_animate_to_current_position() {
   assert(view.get_coords().max_iterations >= target_iterations - 1);
   assert(listener.aborted_with_depth == 0);
 }
+
+// Shared between the calculation and the listener
+std::atomic<bool> deep_layer_done = false, release_deep = false;
+
+// A shallow view, or a much deeper view that pauses after its first layer
+class two_depths_calculation : public fractals::fractal_calculation {
+public:
+  bool deep = false;
+
+  void initialize(const view_coords &c, int, int,
+                  std::atomic<bool> &) override {
+    deep = halvings(c) > 1;
+  }
+
+  double calculate(int x, int y) const override {
+    while (deep && deep_layer_done && !release_deep)
+      std::this_thread::sleep_for(1ms);
+    return (deep ? 377000 : 300) + x + y;
+  }
+};
+
+class two_depths_factory : public test_factory {
+public:
+  std::shared_ptr<fractals::fractal_calculation>
+  create(const fractals::view_coords &c, int w, int h,
+         std::atomic<bool> &stop) const override {
+    auto result = std::make_shared<two_depths_calculation>();
+    result->initialize(c, w, h, stop);
+    return result;
+  }
+};
+
+class two_depths_fractal : public test_fractal {
+public:
+  std::shared_ptr<fractals::fractal_calculation_factory>
+  create() const override {
+    return std::make_shared<two_depths_factory>();
+  }
+};
+
+class two_depths_listener : public fractals::view_listener {
+public:
+  std::atomic<bool> deep = false;
+  std::atomic<int> finished = 0;
+  void calculation_started(numbers::radius r, int) override {
+    deep = r.ln_r() < 0;
+  }
+  void values_changed() override {
+    if (deep)
+      deep_layer_done = true;
+  }
+  void calculation_finished(const fractals::calculation_metrics &) override {
+    ++finished;
+  }
+  void animation_finished(const fractals::calculation_metrics &) override {}
+};
+
+// Resetting the gradient during a calculation must not use the depth of the
+// previous view, which could give a negative gradient.
+void test_scale_palette_during_calculation() {
+  two_depths_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+
+  auto wait_for = [](auto condition) {
+    auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!condition()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+  auto scaled_gradient = [&] {
+    renderer.scale_palette();
+    fractals::shader_parameters params;
+    renderer.colourMap->getParameters(params);
+    return params.colour_gradient;
+  };
+
+  renderer.resize(64, 64);
+  renderer.set_fractal(two_depths_fractal{}, true);
+  renderer.set_coords({0.0, 0.0, 2.0, 500});
+  wait_for([&] { return listener.finished > 0 && renderer.fully_calculated(); });
+
+  renderer.set_coords({0.0, 0.0, 0.01, 400000});
+  wait_for([] { return deep_layer_done.load(); });
+  double during = scaled_gradient();
+
+  int finished = listener.finished;
+  release_deep = true;
+  wait_for([&] { return listener.finished > finished; });
+  double after = scaled_gradient();
+
+  std::cout << "Gradient during calculation = " << during
+            << ", after = " << after << std::endl;
+  assert(during > 0 && during <= after);
+  assert(std::abs(after - 126 / 5.0) < 1e-6);
+}
+
+void test_empty_range() {
+  auto shader = fractals::make_shader();
+  fractals::shader_parameters before, after;
+  shader->getParameters(before);
+  shader->setRange(500, 500);
+  shader->setRange(500, 100);
+  shader->getParameters(after);
+  assert(before.colour_gradient == after.colour_gradient);
+}
 } // namespace
 
 int main() {
+  test_scale_palette_during_calculation();
+  test_empty_range();
   test_animate_to_current_position();
   return 0;
 }

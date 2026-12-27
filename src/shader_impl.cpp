@@ -42,13 +42,17 @@ fractals::RGB fractals::shader_impl::operator()(double d) const {
 }
 
 void fractals::shader_impl::setRange(double min, double max) {
+  // The gradient must be positive
+  if (!(max > min))
+    return;
+
   params.colour_gradient = (max - min) / 5.0;
   gradients.clear();
 }
 
 void fractals::shader_impl::maybeUpdateRange(double min, double max) {
 
-  if (!params.auto_gradient)
+  if (!params.auto_gradient || !(max > min))
     return;
 
   gradients.push(max, (max - min) / 5, params.colour_gradient,

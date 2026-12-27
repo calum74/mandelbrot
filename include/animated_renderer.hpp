@@ -77,7 +77,7 @@ public:
 
   // Whether to copy pixels in symmetrical views. Recalculates the image.
   void enable_symmetry(bool enabled);
-  void get_depth_range(double&, double&, double&) const;
+  void get_depth_range(double &min, double &max) const;
   bool fully_calculated() const;
   calculation_progress get_progress() const;
 

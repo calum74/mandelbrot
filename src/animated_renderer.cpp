@@ -176,13 +176,10 @@ void fractals::AnimatedRenderer::reset_palette() {
 }
 
 void fractals::AnimatedRenderer::scale_palette() {
-  double min, p, max;
-  get_depth_range(min, p, max);
+  double min, max;
+  get_depth_range(min, max);
   std::unique_lock<std::mutex> lock(palette_mutex);
-  if (p > 0)
-    colourMap->setRange(min, p);
-  else if (max > 0)
-    colourMap->setRange(min, max);
+  colourMap->setRange(min, max);
 }
 
 void fractals::AnimatedRenderer::enable_shading(bool enabled) {
@@ -266,12 +263,13 @@ void fractals::AnimatedRenderer::enable_symmetry(bool enabled) {
 
 void fractals::AnimatedRenderer::set_threading(int n) { view.set_threading(n); }
 
-void fractals::AnimatedRenderer::get_depth_range(double &a, double &b,
-                                                 double &c) const {
+void fractals::AnimatedRenderer::get_depth_range(double &min,
+                                                 double &max) const {
+  // Don't use discovered_depth, because until the calculation finishes, it's
+  // still the depth of the previous view
   auto &metrics = view.get_metrics();
-  a = metrics.min_depth;
-  b = metrics.discovered_depth;
-  c = metrics.max_depth;
+  min = metrics.min_depth;
+  max = metrics.max_depth;
 }
 
 void fractals::AnimatedRenderer::calculation_started(numbers::radius r,

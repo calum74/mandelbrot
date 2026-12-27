@@ -1,3 +1,4 @@
+#pragma once
 #include "view.hpp"
 #include "view_listener.hpp"
 #include "fractal_calculation.hpp"
