@@ -318,7 +318,8 @@ public:
   void advance_to(const perturbation_orbit<C, D, ReferenceOrbit> &other) {
     n = other.n;
     j = other.j;
-    epsilon = number_cast<epsilon_type>(other.epsilon);
+    // The cast from double leaves a tiny mantissa, whose products can underflow
+    epsilon = numbers::normalize(number_cast<epsilon_type>(other.epsilon));
   }
 
 private:

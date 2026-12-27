@@ -234,6 +234,28 @@ void test_very_deep() {
   }
 }
 
+// The orbits pass so close to 0 that epsilon underflows a double, which must not
+// collapse every point onto the reference orbit.
+void test_very_deep_depths() {
+  constexpr int w = 200, h = 140;
+  std::atomic<bool> stop = false;
+  auto calculation = mandelbrot_fractal.create()->create(magnum_opus, w, h, stop);
+
+  // Compare with depths calculated entirely in high precision
+  struct {
+    int x, y;
+    double depth;
+  } expected[] = {{100, 70, 378420.099}, {60, 110, 378081.778},
+                  {190, 130, 377925.661}, {120, 75, 377943.041},
+                  {95, 60, 378064.980}, {30, 70, 377346.250}};
+  for (auto &e : expected) {
+    double depth = calculation->calculate(e.x, e.y);
+    std::cout << "Very deep: depth " << depth << ", expected " << e.depth
+              << std::endl;
+    assert(std::abs(depth - e.depth) < 5);
+  }
+}
+
 constexpr int width = 200, height = 140;
 
 // The proportion of pixels that are different to a normal calculation of the
@@ -490,6 +512,7 @@ int main() {
   test_copies();
   test_limits();
   test_very_deep();
+  test_very_deep_depths();
   test_view();
   test_animation();
   return 0;
