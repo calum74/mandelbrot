@@ -147,7 +147,7 @@ private:
   bool paused_waiting_for_calculation = false;
 
   // Which point we are zooming into
-  int zoom_x = 0, zoom_y = 0;
+  double zoom_x = 0, zoom_y = 0;
 
   // How far we have zoomed so far
   // 1.0 = just started
@@ -175,7 +175,7 @@ private:
 
   void freeze_current_view();
   // Zooms by `ratio` around the fixed point (x,y), to `new_coords`.
-  void animate_to(int x, int y, std::chrono::duration<double> duration,
+  void animate_to(double x, double y, std::chrono::duration<double> duration,
                   bool wait_for_completion, const view_coords &new_coords,
                   double ratio, int min_iterations = 0);
 

@@ -198,6 +198,15 @@ std::optional<fractals::pixel_symmetry> fractals::view::create_calculation() {
                    : shift ? *shift
                            : pixel_symmetry::grid_shift{};
   calculation->set_grid_shift(new_shift.x, new_shift.y);
+
+  // The old pixels are displayed until they are recalculated, so move them to
+  // the new grid. Otherwise they drift with each zoom.
+  if (new_shift.x != grid_shift.x || new_shift.y != grid_shift.y) {
+    auto old_values = current_calculation_values;
+    interpolate_values(old_values, current_calculation_values,
+                       new_shift.x - grid_shift.x, new_shift.y - grid_shift.y,
+                       1.0);
+  }
   {
     std::unique_lock<std::mutex> lock(mutex);
     grid_shift = new_shift;
@@ -363,7 +372,7 @@ bool fractals::view::valid() const {
          current_calculation_values.height() > 0;
 }
 
-void fractals::view::animate_to(int x, int y,
+void fractals::view::animate_to(double x, double y,
                                 std::chrono::duration<double> duration,
                                 bool wait, const view_coords &new_coords,
                                 double ratio, int min_iterations) {
@@ -437,13 +446,15 @@ void fractals::view::animate_to(const view_coords &new_coords,
   double x = (p.x - ratio * width() / 2) / (1 - ratio);
   double y = (p.y - ratio * height() / 2) / (1 - ratio);
 
-  animate_to(std::lround(x), std::lround(y), duration, wait, new_coords, ratio);
+  // Don't round this to a pixel, because the error doubles with each zoom until
+  // the pixels are recalculated.
+  animate_to(x, y, duration, wait, new_coords, ratio);
 }
 
 void fractals::view::animate_to_center(std::chrono::duration<double> duration,
                                        bool wait, double ratio,
                                        int min_iterations) {
-  animate_to(width() / 2, height() / 2, duration, wait,
+  animate_to(width() / 2.0, height() / 2.0, duration, wait,
              calculation_coords.zoom(ratio), ratio, min_iterations);
 }
 
@@ -461,6 +472,7 @@ void fractals::view::zoom(int x, int y, double r) {
 
   map_values(values, current_calculation_values, x * (1 - r) - grid_shift.x,
              y * (1 - r) - grid_shift.y, r);
+  grid_shift = {};
   values = current_calculation_values;
   listener->values_changed();
   start_calculating();

@@ -44,9 +44,9 @@ class view_coords {
   // Zooms the coordinates in or out by the given ratio, returning the resulting
   // coordinates. ratio is the new size/old size, so ratio < 1 means to zoom in.
   // The zoom is centered around the point (cx,cy).
-  view_coords zoom(double ratio, int w, int h, int cx, int cy) const;
+  view_coords zoom(double ratio, int w, int h, double cx, double cy) const;
 
-  view_coords zoom(double ratio, int w, int h, int cx, int cy,
+  view_coords zoom(double ratio, int w, int h, double cx, double cy,
                    const value_type &CX, const value_type &CY) const;
 
   // Zoom in on the center
@@ -58,8 +58,8 @@ class view_coords {
   value_type top(int w, int h) const;
   value_type left(int w, int h) const;
 
-  std::pair<value_type, value_type> map_point(int w, int h, int cx,
-                                              int cy) const;
+  std::pair<value_type, value_type> map_point(int w, int h, double cx,
+                                              double cy) const;
 
   mapped_point map_point(int w, int h, const view_coords &p) const;
 

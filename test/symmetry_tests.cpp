@@ -382,6 +382,9 @@ void test_view() {
   view.set_fractal(mandeldrop_fractal, true, true);
   assert(listener.wait().points_copied == 0);
 }
+// Makes smooth_calculation too slow to finish
+std::atomic<bool> slow_calculation = false;
+
 // A smooth pattern around the same center as the view `myosis`
 class smooth_calculation : public fractals::fractal_calculation {
 public:
@@ -396,6 +399,8 @@ public:
     scale = (c.radius() / myosis.radius()).to_double();
   }
   double calculate(int x, int y) const override {
+    if (slow_calculation)
+      std::this_thread::sleep_for(20ms);
     double u = scale * (x + shift_x - cx), v = scale * (y + shift_y - cy);
     return 1000 + (u * u + v * v) / 50;
   }
@@ -524,6 +529,65 @@ void test_animation() {
     assert(jump < 0.02);
   }
 }
+// Zooms repeatedly into the center of the view without waiting for the
+// calculation, to check that the old pixels don't drift away from the center.
+void test_drift() {
+  std::atomic<bool> stop = false;
+  auto pattern_center = fractals::find_rotational_center(myosis, 2, stop);
+  assert(pattern_center);
+  for (bool symmetry : {false, true})
+    for (int w : {width, width + 1})
+      for (int h : {height, height + 1}) {
+        animation_listener listener;
+        fractals::view view;
+        listener.view = &view;
+        listener.finished = true;
+        view.set_listener(&listener);
+        view.set_fractal(smooth_fractal{}, true, false);
+        view.set_size(w, h);
+        view.enable_symmetry(symmetry);
+        slow_calculation = false;
+        view.set_coords(myosis, true);
+        while (!listener.calculated)
+          std::this_thread::sleep_for(1ms);
+        std::this_thread::sleep_for(20ms);
+
+        slow_calculation = true;
+        for (int i = 0; i < 4; ++i) {
+          auto center = *pattern_center;
+          center.r = view.get_coords().r * 0.5;
+          view.animate_to(center, 100ms, false);
+          while (view.is_animating())
+            std::this_thread::sleep_for(1ms);
+          std::this_thread::sleep_for(20ms);
+        }
+
+        // The values are a paraboloid, so find where its gradient is 0
+        auto &v = view.values;
+        auto vertex = [](int n, auto gradient) {
+          double sx = 0, sy = 0, sxx = 0, sxy = 0;
+          int count = 0;
+          for (int i = n / 4; i < n - n / 4; ++i, ++count) {
+            double g = gradient(i);
+            sx += i, sy += g, sxx += double(i) * i, sxy += i * g;
+          }
+          double slope = (count * sxy - sx * sy) / (count * sxx - sx * sx);
+          return (sx - sy / slope) / count;
+        };
+        auto shift = view.get_grid_shift();
+        double dx = vertex(w, [&](int x) {
+          return v(x + 1, h / 2).value - v(x - 1, h / 2).value;
+        }) + shift.x - w / 2.0;
+        double dy = vertex(h, [&](int y) {
+          return v(w / 2, y + 1).value - v(w / 2, y - 1).value;
+        }) + shift.y - h / 2.0;
+        std::cout << "Drift with symmetry " << symmetry << ", size " << w << "x"
+                  << h << ", shift " << shift.x << "," << shift.y << ": " << dx
+                  << "," << dy << " pixels" << std::endl;
+        assert(std::hypot(dx, dy) < 0.5);
+      }
+  slow_calculation = false;
+}
 } // namespace
 
 int main() {
@@ -533,5 +597,6 @@ int main() {
   test_very_deep_depths();
   test_view();
   test_animation();
+  test_drift();
   return 0;
 }

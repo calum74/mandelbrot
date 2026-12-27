@@ -49,7 +49,7 @@ fractals::view_coords fractals::view_coords::scroll(int w, int h, int dx,
 }
 
 fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
-                                                  int cx, int cy) const {
+                                                  double cx, double cy) const {
   auto C = map_point(w, h, cx, cy);
   return zoom(ratio, w, h, cx, cy, C.first, C.second);
 }
@@ -61,7 +61,7 @@ fractals::view_coords fractals::view_coords::zoom(double ratio) const {
 }
 
 std::pair<fractals::view_coords::value_type, fractals::view_coords::value_type>
-fractals::view_coords::map_point(int w, int h, int cx, int cy) const {
+fractals::view_coords::map_point(int w, int h, double cx, double cy) const {
   double pw = w;
   double ph = h;
 
@@ -73,7 +73,7 @@ fractals::view_coords::map_point(int w, int h, int cx, int cy) const {
 }
 
 fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
-                                                  int cx, int cy,
+                                                  double cx, double cy,
                                                   const value_type &CX,
                                                   const value_type &CY) const {
 
