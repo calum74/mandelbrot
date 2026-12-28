@@ -26,6 +26,7 @@ fractals::view_coords::view_coords(const view_parameters &vp) {
   std::stringstream(vp.r) >> r;
   max_iterations = vp.max_iterations;
   rotation = vp.rotation * degrees;
+  depth_offset = vp.depth_offset;
 }
 
 void fractals::view_coords::write(view_parameters&vp) const {
@@ -44,6 +45,7 @@ void fractals::view_coords::write(view_parameters&vp) const {
 
   vp.max_iterations = max_iterations;
   vp.rotation = rotation / degrees;
+  vp.depth_offset = depth_offset;
 }
 
 std::pair<double, double> fractals::view_coords::display_size(int w,
@@ -99,6 +101,7 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
   new_coords.max_iterations = max_iterations;
   new_coords.pixel_aspect = pixel_aspect;
   new_coords.rotation = rotation;
+  new_coords.depth_offset = depth_offset;
   new_coords.x = CX - (CX - x) * ratio2;
   new_coords.y = CY - (CY - y) * ratio2;
   new_coords.r = r * ratio2;

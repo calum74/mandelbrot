@@ -38,7 +38,10 @@ void fractals::AnimatedRenderer::calculation_finished(
     if (metrics.fully_evaluated || new_iterations > iterations())
       view.set_max_iterations(new_iterations);
     std::unique_lock<std::shared_mutex> lock(palette_mutex);
-    colourMap->maybeUpdateRange(metrics.min_depth, metrics.discovered_depth);
+    // The gradient is chosen using the same depths as the colours
+    const int offset = view.get_coords().depth_offset;
+    colourMap->maybeUpdateRange(metrics.min_depth + offset,
+                                metrics.discovered_depth + offset);
   }
 
   listener.calculation_finished(metrics);
@@ -99,7 +102,9 @@ void fractals::AnimatedRenderer::discovered_depth(
   if (!metrics.last_action_was_a_scroll && metrics.points_calculated > 1000 &&
       metrics.min_depth > 0) {
     std::unique_lock<std::shared_mutex> lock(palette_mutex);
-    colourMap->maybeUpdateRange(metrics.min_depth, metrics.max_depth);
+    const int offset = view.get_coords().depth_offset;
+    colourMap->maybeUpdateRange(metrics.min_depth + offset,
+                                metrics.max_depth + offset);
   }
 }
 
@@ -141,6 +146,7 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
   auto &values = view.values();
   const int w = values.width(), h = values.height();
   const double pixel_aspect = view.get_coords().pixel_aspect;
+  const int depth_offset = view.get_coords().depth_offset;
   if (w < 2 || h < 2)
     shadows = false;
 
@@ -150,6 +156,8 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
 
   for (int x = 0; x < w; ++x) {
     auto value = values(x, y).value;
+    // 0 means that the point is inside the set
+    auto depth = value == 0 ? 0 : value + depth_offset;
     if (std::isnan(value)) {
       row[x] = make_rgb(0, 0, 0); // Not calculated yet
     } else if (shadows) {
@@ -158,9 +166,9 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
                             : value - values(x - 1, y).value;
       double dy = y + 1 < h ? values(x, y + 1).value - value
                             : value - values(x, y - 1).value;
-      row[x] = colours(value, dx, dy / pixel_aspect);
+      row[x] = colours(depth, dx, dy / pixel_aspect);
     } else {
-      row[x] = colours(value);
+      row[x] = colours(depth);
     }
   }
 }

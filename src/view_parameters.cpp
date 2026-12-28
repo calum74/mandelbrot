@@ -13,9 +13,11 @@ std::ostream &fractals::operator<<(std::ostream &os,
             << "\nAlgorithm: " << vp.algorithm
             << "\nColour-scheme: " << vp.shader.colour_scheme
             << "\nColour-gradient: " << vp.shader.colour_gradient << "\n";
-  // Older versions can't read this
+  // Older versions can't read these
   if (vp.rotation != 0)
     os << "Rotation: " << vp.rotation << "\n";
+  if (vp.depth_offset != 0)
+    os << "Depth-offset: " << vp.depth_offset << "\n";
   return os;
 }
 
@@ -45,6 +47,8 @@ std::istream &fractals::operator>>(std::istream &is,
       is >> vp.shader.colour_gradient;
     else if (key == "Rotation")
       is >> vp.rotation;
+    else if (key == "Depth-offset")
+      is >> vp.depth_offset;
     else
       break;
   }

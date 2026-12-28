@@ -405,6 +405,7 @@ private:
     // count_skips() is only an estimate, so see what fits best
     const int estimate = count_skips(c0, log_dz);
     orbit_type best_transform;
+    int depth_offset = 0;
     double best = min_correlation;
     for (int m = std::max(1, estimate - 1); m <= estimate + 1 && !stop; ++m) {
       const double exponent = (1 - std::pow(N, 1 - m)) / (N - 1);
@@ -412,11 +413,12 @@ private:
       const double scale = std::abs(transform);
       if (!std::isfinite(scale) || scale <= 1)
         continue;
-      double c = rank_correlation(
-          times0, get_escape_times(clone_entries, offset, transform));
+      const auto times1 = get_escape_times(clone_entries, offset, transform);
+      double c = rank_correlation(times0, times1);
       if (c > best) {
         best = c;
         best_transform = transform;
+        depth_offset = get_depth_offset(times0, times1);
       }
     }
     if (best == min_correlation || stop)
@@ -431,6 +433,7 @@ private:
     result.r = coords.r * scale;
     result.rotation = std::remainder(
         coords.rotation + std::arg(best_transform), 2 * std::numbers::pi);
+    result.depth_offset = coords.depth_offset + depth_offset;
     return shallow_clone{result, scale, std::arg(best_transform),
                          c0.period - c1.period};
   }
@@ -471,6 +474,21 @@ private:
       result.push_back(n);
     }
     return result;
+  }
+
+  // Finds how much deeper the original view is. This is usually the number of
+  // iterations that were skipped, but it's more if they were skipped repeatedly.
+  int get_depth_offset(const std::vector<double> &a,
+                       const std::vector<double> &b) const {
+    std::vector<double> differences;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i)
+      if (a[i] < coords.max_iterations && b[i] < coords.max_iterations)
+        differences.push_back(a[i] - b[i]);
+    if (differences.empty())
+      return 0;
+    auto middle = differences.begin() + differences.size() / 2;
+    std::ranges::nth_element(differences, middle);
+    return std::max(0, int(*middle));
   }
 
   // Compares the order of the values, because escape times have outliers

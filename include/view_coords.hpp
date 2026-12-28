@@ -29,6 +29,11 @@ class view_coords {
   // center of the view.
   double rotation = 0;
 
+  // Added to the depth of each point when choosing its colour. This doesn't
+  // affect the calculation. It gives similar views the same colours, even if one
+  // is deeper than the other.
+  int depth_offset = 0;
+
   view_coords() = default;
   view_coords(const value_type &x, const value_type &y, const value_type &r,
               int max_iterations);

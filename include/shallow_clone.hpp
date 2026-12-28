@@ -15,7 +15,9 @@ namespace fractals {
   clone.
 */
 struct shallow_clone {
-  view_coords coords; // Rotated and scaled to line up with the original view
+  // Rotated and scaled to line up with the original view, with a depth_offset
+  // that gives it the same colours
+  view_coords coords;
   double scale;       // Always > 1
   double rotation;    // Anticlockwise, in radians
   int skipped;        // How many iterations shorter the orbits are

@@ -178,6 +178,7 @@ void test_orbit() {
 void test_parameters() {
   auto coords = deep_view();
   coords.rotation = -2;
+  coords.depth_offset = 7;
   fractals::view_parameters params;
   coords.write(params);
   assert(near(params.rotation, -360 / std::numbers::pi));
@@ -189,6 +190,9 @@ void test_parameters() {
   fractals::view_parameters copy;
   ss >> copy;
   assert(near(copy.rotation, params.rotation, 1e-2));
+  assert(copy.depth_offset == 7 && view_coords(copy).depth_offset == 7);
+  assert(coords.zoom(0.5, 10, 10, 1, 1).depth_offset == 7);
+  assert(coords.scroll(10, 10, 1, 1).depth_offset == 7);
 
   auto rotated = coords;
   assert(rotated.same_view(coords));

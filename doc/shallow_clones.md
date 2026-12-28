@@ -192,6 +192,21 @@ $$v' = c_1 + f(v - c_0), \qquad r' = |f|r, \qquad \theta' = \theta + \arg f$$
 
 and the two images are superimposed.
 
+### 7. Match the colours
+
+The clone is shallower, so if colours are chosen by depth (the number of iterations) then they are slightly different. In a good clone, almost every point is shallower by *the same amount*. So we add a constant offset to the depth when choosing its colour, without affecting the calculation. The offset accumulates when finding clones of clones.
+
+For the offset, we use the median difference between the escape times that were calculated in step 5. This is usually the number of iterations skipped, but is larger if the orbits skip iterations more than once.
+
+| View | Iterations skipped | Offset | Pixels within 0.5 of the median difference |
+|---|---|---|---|
+| Untitled 5 | 3, 3, 3 | 3, 3, 3 | 99%, 99%, 99% |
+| Myosis 2 | 1, 2, 2 | 1, 2, 2 | 95%, 90%, 92% |
+| Nested Julias | 2, 16, 16 | 4, 16, 16 | 15%, 40%, 39% |
+| Hairball | 10, 2, 12 | 39, 9, 53 | 2%, 3%, 1% |
+
+In the last two views the depths are noisy, and the offset only matches the colours on average.
+
 ## Numerical checks
 
 ### A simple example

@@ -127,7 +127,18 @@ std::string test_example(const example &e, const std::string &directory) {
     // The images are superimposed
     double similarity = correlation(original, copy);
     assert(similarity > 0.7);
-    out << "skipped " << clone->skipped << ", scale " << clone->scale
+
+    // The colours match if the depths differ by the offset
+    int offset = clone->coords.depth_offset - coords.depth_offset;
+    std::vector<double> differences;
+    for (int k = 0; k < size * size; ++k)
+      if (original[k] > 0 && copy[k] > 0)
+        differences.push_back(original[k] - copy[k]);
+    std::sort(differences.begin(), differences.end());
+    double median = differences[differences.size() / 2];
+    assert(std::abs(median - offset) < (similarity > 0.99 ? 0.5 : 10));
+    out << "skipped " << clone->skipped << ", offset " << offset
+        << " (median " << median << "), scale " << clone->scale
         << ", rotation " << clone->rotation * 180 / std::numbers::pi
         << ", correlation " << similarity
         << ", "
