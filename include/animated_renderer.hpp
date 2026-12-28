@@ -6,6 +6,7 @@
 #include "fractal_calculation.hpp"
 
 #include <mutex>
+#include <shared_mutex>
 
 namespace fractals {
 
@@ -51,7 +52,9 @@ public:
 
   // Gets the colours of a row of pixels. `row` has one element per column.
   // Shadows can only be drawn once the calculation has finished, so `shadows`
-  // should be fully_calculated().
+  // should be fully_calculated(). Different rows can be drawn on different
+  // threads at the same time, as long as nothing else is called until they have
+  // finished.
   void get_colours(int y, bool shadows, RGB *row) const;
 
   // Changes to the colours. The display needs to be redrawn afterwards.
@@ -93,8 +96,9 @@ private:
 
   fractals::view_listener &listener;
 
-  // The palette is updated by the calculation as well as by the user interface
-  mutable std::mutex palette_mutex;
+  // The palette is updated by the calculation as well as by the user interface.
+  // Shared by the threads that are drawing.
+  mutable std::shared_mutex palette_mutex;
   int move_x = 0, move_y = 0;
 
   public:

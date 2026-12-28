@@ -37,7 +37,7 @@ void fractals::AnimatedRenderer::calculation_finished(
     // only ever increase the iterations.
     if (metrics.fully_evaluated || new_iterations > iterations())
       view.set_max_iterations(new_iterations);
-    std::unique_lock<std::mutex> lock(palette_mutex);
+    std::unique_lock<std::shared_mutex> lock(palette_mutex);
     colourMap->maybeUpdateRange(metrics.min_depth, metrics.discovered_depth);
   }
 
@@ -98,7 +98,7 @@ void fractals::AnimatedRenderer::discovered_depth(
 
   if (!metrics.last_action_was_a_scroll && metrics.points_calculated > 1000 &&
       metrics.min_depth > 0) {
-    std::unique_lock<std::mutex> lock(palette_mutex);
+    std::unique_lock<std::shared_mutex> lock(palette_mutex);
     colourMap->maybeUpdateRange(metrics.min_depth, metrics.max_depth);
   }
 }
@@ -145,7 +145,7 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
     shadows = false;
 
   // Locking each pixel separately is slow
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::shared_lock<std::shared_mutex> lock(palette_mutex);
   const auto &colours = *colourMap;
 
   for (int x = 0; x < w; ++x) {
@@ -166,24 +166,24 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
 }
 
 void fractals::AnimatedRenderer::recolour_palette() {
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::unique_lock<std::shared_mutex> lock(palette_mutex);
   colourMap->randomize();
 }
 
 void fractals::AnimatedRenderer::reset_palette() {
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::unique_lock<std::shared_mutex> lock(palette_mutex);
   colourMap->resetGradient();
 }
 
 void fractals::AnimatedRenderer::scale_palette() {
   double min, max;
   get_depth_range(min, max);
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::unique_lock<std::shared_mutex> lock(palette_mutex);
   colourMap->setRange(min, max);
 }
 
 void fractals::AnimatedRenderer::enable_shading(bool enabled) {
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::unique_lock<std::shared_mutex> lock(palette_mutex);
   fractals::shader_parameters params;
   colourMap->getParameters(params);
   params.shading = enabled;
@@ -191,7 +191,7 @@ void fractals::AnimatedRenderer::enable_shading(bool enabled) {
 }
 
 bool fractals::AnimatedRenderer::shading_enabled() const {
-  std::unique_lock<std::mutex> lock(palette_mutex);
+  std::unique_lock<std::shared_mutex> lock(palette_mutex);
   fractals::shader_parameters params;
   colourMap->getParameters(params);
   return params.shading;
