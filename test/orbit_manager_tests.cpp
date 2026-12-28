@@ -138,6 +138,53 @@ void test_converging_orbits() {
   // A few points are so close to the edge that they are sensitive to rounding
   assert(missing < width * height / 500);
 }
+
+// The initial view of each fractal. If the size is even, then the reference
+// orbit is exactly 0. For powers above 4, all of the Taylor series terms except
+// the first are then 0, which says nothing about how accurate they are.
+template <int Power>
+void test_initial_view(const fractals::fractal &fractal, int width,
+                       int height) {
+  std::atomic<bool> stop = false;
+  auto factory = fractal.create();
+  auto coords = factory->initial_coords();
+  auto calculation = factory->create(coords, width, height, stop);
+  std::this_thread::sleep_for(100ms); // Wait for the secondary orbits
+
+  int wrong = 0;
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      auto [cx, cy] = coords.map_point(width, height, x, y);
+      mandelbrot::basic_orbit<C, mandelbrot::mandelbrot_calculation<Power>> z{
+          C{cx.to_double(), cy.to_double()}};
+      int i = 0;
+      while (i < coords.max_iterations && !mandelbrot::escaped(*z)) {
+        ++z;
+        ++i;
+      }
+      // Only 0 means inside. Points far from the set can be negative.
+      bool escapes = i < coords.max_iterations;
+      if (escapes != (calculation->calculate(x, y) != 0))
+        ++wrong;
+    }
+
+  std::cout << "Power " << Power << ", " << width << "x" << height << ": "
+            << wrong << " points are wrong\n";
+  // A few points are so close to the edge that they are sensitive to rounding
+  assert(wrong <= width * height / 500);
+}
+
+void test_initial_views() {
+  // Even, odd, and portrait
+  for (auto [w, h] : {std::pair{200, 150}, {201, 151}, {150, 300}}) {
+    test_initial_view<2>(mandelbrot_fractal, w, h);
+    test_initial_view<3>(mandelbrot3_fractal, w, h);
+    test_initial_view<4>(mandelbrot4_fractal, w, h);
+    test_initial_view<5>(mandelbrot5_fractal, w, h);
+    test_initial_view<6>(mandelbrot6_fractal, w, h);
+    test_initial_view<7>(mandelbrot7_fractal, w, h);
+  }
+}
 } // namespace
 
 int main() {
@@ -145,5 +192,6 @@ int main() {
   test_views(false);
   test_cancelled_calculation();
   test_converging_orbits();
+  test_initial_views();
   return 0;
 }
