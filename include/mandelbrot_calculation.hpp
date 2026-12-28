@@ -163,7 +163,13 @@ template <int N> struct mandelbrot_calculation {
       return choose<N, 1>() * pow<N - 1>(z) * D_prev +
              choose<N, 2>() * pow<N - 2>(z) *
                  (pow<2>(B_prev) + 2 * A_prev * C_prev) +
+             3 * choose<N, 3>() * pow<N - 3>(z) * pow<2>(A_prev) * B_prev +
              choose<N, 4>() * pow<N - 4>(z) * pow<4>(A_prev);
+    } else if constexpr (N > 2) {
+      return choose<N, 1>() * pow<N - 1>(z) * D_prev +
+             choose<N, 2>() * pow<N - 2>(z) *
+                 (pow<2>(B_prev) + 2 * A_prev * C_prev) +
+             3 * choose<N, 3>() * pow<N - 3>(z) * pow<2>(A_prev) * B_prev;
     } else {
       return choose<N, 1>() * pow<N - 1>(z) * D_prev +
              choose<N, 2>() * pow<N - 2>(z) *

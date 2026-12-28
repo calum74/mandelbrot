@@ -96,7 +96,45 @@ void test_sequence(int w, int h) {
   }
 }
 
+// Compares the terms of the Taylor series with the coefficients of
+// (z + epsilon)^N - z^N + delta, where epsilon is a polynomial in delta.
+template <int N> void test_delta_terms() {
+  using C = std::complex<double>;
+  constexpr int terms = 4;
+  using Terms = std::array<C, terms>;
+
+  const C z{0.3, -0.7};
+  const Terms previous{C{1.5, 0.5}, C{-0.75, 2}, C{0.25, -1.25}, C{3, 1}};
+
+  Terms expected{C{1}};
+  Terms power = previous; // epsilon^k
+  double binomial = 1;    // choose(N,k)
+  for (int k = 1; k <= N; ++k) {
+    binomial = binomial * (N - k + 1) / k;
+    for (int i = 0; i < terms; ++i)
+      expected[i] += binomial * std::pow(z, N - k) * power[i];
+
+    // Element i is the coefficient of delta^(i+1)
+    Terms next{};
+    for (int i = 0; i < terms; ++i)
+      for (int j = 0; i + j + 1 < terms; ++j)
+        next[i + j + 1] += power[i] * previous[j];
+    power = next;
+  }
+
+  auto actual = mandelbrot_calculation<N>::delta_terms(z, previous);
+  for (int i = 0; i < terms; ++i)
+    assert(std::abs(actual[i] - expected[i]) < 1e-9 * std::abs(expected[i]));
+}
+
 int main() {
+  test_delta_terms<2>();
+  test_delta_terms<3>();
+  test_delta_terms<4>();
+  test_delta_terms<5>();
+  test_delta_terms<6>();
+  test_delta_terms<7>();
+
   {
     // Basic rendering sequence
     test_sequence(3, 4);

@@ -580,6 +580,18 @@ private:
           maximum_delta_norm<TermPrecision1, TermPrecision2>(terms));
     }
 
+    // Once a delta is too large for one iteration, it's too large for all
+    // subsequent iterations. If the reference orbit never escapes, then its
+    // terms can converge and look precise again, even for points that have left
+    // the reference orbit. find_iterations_to_skip() also relies on this order.
+    void limit_delta(const Entry &previous) {
+      // The first few iterations have no limit
+      if (numbers::isfinite(previous.max_delta_norm) &&
+          (!numbers::isfinite(max_delta_norm) ||
+           max_delta_norm > previous.max_delta_norm))
+        max_delta_norm = previous.max_delta_norm;
+    }
+
     // Returns the epsilon, if it's accurate.
     std::optional<epsilon_type> epsilon(delta_type delta, delta_norm nd) const {
       if (nd > max_delta_norm)
@@ -600,6 +612,8 @@ private:
   void get_next() {
     values.push_back(number_cast<value_type>(*reference));
     entries.push_back({reference.terms});
+    if (entries.size() > 1)
+      entries.back().limit_delta(entries[entries.size() - 2]);
     ++reference;
   }
 

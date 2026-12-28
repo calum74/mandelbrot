@@ -102,11 +102,48 @@ void test_cancelled_calculation() {
       assert(std::abs(actual->calculate(x, y) - expected->calculate(x, y)) <
              10);
 }
+// Some of the reference orbits in this view never escape, and their Taylor
+// series converge. Points that do escape must not skip to the end of them.
+void test_converging_orbits() {
+  constexpr int width = 240, height = 180, max_iterations = 4893;
+  constexpr double x0 = -0.43260, y0 = -0.01727, r = 1.058e-2;
+  fractals::view_coords coords{x0, y0, r, max_iterations};
+  std::atomic<bool> stop = false;
+  auto factory = mandelbrot3_fractal.create();
+  auto calculation = factory->create(coords, width, height, stop);
+  std::this_thread::sleep_for(500ms); // Wait for the secondary orbits
+
+  // Use the same order as when rendering, because the search for the number of
+  // iterations to skip starts from the result of the previous point.
+  fractals::rendering_sequence sequence(width, height, 16);
+  int x, y, stride;
+  bool stride_changed;
+  int missing = 0;
+  while (sequence.next(x, y, stride, stride_changed)) {
+    if (calculation->calculate(x, y) > 0)
+      continue;
+    auto [cx, cy] = coords.map_point(width, height, x, y);
+    mandelbrot::basic_orbit<C, mandelbrot::mandelbrot_calculation<3>> z{
+        C{cx.to_double(), cy.to_double()}};
+    int i = 0;
+    while (i < max_iterations && !mandelbrot::escaped(*z)) {
+      ++z;
+      ++i;
+    }
+    if (i < max_iterations)
+      ++missing;
+  }
+
+  std::cout << missing << " points incorrectly didn't escape\n";
+  // A few points are so close to the edge that they are sensitive to rounding
+  assert(missing < width * height / 500);
+}
 } // namespace
 
 int main() {
   test_views(true);
   test_views(false);
   test_cancelled_calculation();
+  test_converging_orbits();
   return 0;
 }
