@@ -48,14 +48,12 @@ public:
     auto delta = numbers::number_cast<DeltaType>(new_center - center);
     center = new_center;
 
-    reference_orbit_type init(HighPrecisionType{
-        coords.x0 + numbers::number_cast<HighPrecisionReal>(coords.dx) *
-                        numbers::number_cast<HighPrecisionReal>(ref_x),
-        coords.y0 + numbers::number_cast<HighPrecisionReal>(coords.dy) *
-                        numbers::number_cast<HighPrecisionReal>(ref_y)});
+    auto reference = coords(ref_x, ref_y);
+    reference_orbit_type init(HighPrecisionType{reference.x, reference.y});
 
+    auto bounds = coords.bounds();
     orbits.new_view(
-        delta, DeltaType{DeltaReal(0.5) * coords.w, DeltaReal(0.5) * coords.h},
+        delta, DeltaType{DeltaReal(0.5) * bounds.x, DeltaReal(0.5) * bounds.y},
         NumOrbits, init, max_iterations, stop);
   }
 
@@ -120,7 +118,8 @@ public:
     auto z1 = orbits.lookup(get_delta(x1, y1), max_iterations, false);
     auto z2 = orbits.lookup(get_delta(x2, y2), max_iterations, false);
 
-    // The derivative of z2, relative to its position in pixels
+    // The derivative of z2, relative to its position in pixels. We only need its
+    // magnitude, so ignore any rotation.
     const DeltaType pixel{coords.dx, DeltaReal(0)};
     DeltaType derivative{};
     double result = std::numeric_limits<double>::infinity();
@@ -155,7 +154,8 @@ public:
 private:
   // The position of a pixel relative to the reference orbit
   DeltaType get_delta(double x, double y) const {
-    return {coords.dx * DeltaReal(x - ref_x), coords.dy * DeltaReal(y - ref_y)};
+    auto delta = coords.get_delta(x - ref_x, y - ref_y);
+    return {delta.x, delta.y};
   }
 
   // The maxumum number of iterations / bailout value.

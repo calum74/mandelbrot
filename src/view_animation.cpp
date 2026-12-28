@@ -304,7 +304,7 @@ bool fractals::view_animation::zoom_to(const view_coords &from,
   std::unique_lock<std::mutex> lock(mutex);
 
   auto &current = view.get_coords();
-  if (current.x != from.x || current.y != from.y || current.r != from.r)
+  if (!current.same_view(from))
     return false;
 
   if (mode != animation::none) {

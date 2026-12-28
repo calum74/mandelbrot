@@ -6,13 +6,17 @@
 std::ostream &fractals::operator<<(std::ostream &os,
                                    const fractals::view_parameters &vp) {
 
-  return os << "Version: 1.00\nX: "
+  os << "Version: 1.00\nX: "
             << vp.x
             << "\nY: " << vp.y << "\nR: " << vp.r
             << "\nMax-iterations: " << vp.max_iterations
             << "\nAlgorithm: " << vp.algorithm
             << "\nColour-scheme: " << vp.shader.colour_scheme
             << "\nColour-gradient: " << vp.shader.colour_gradient << "\n";
+  // Older versions can't read this
+  if (vp.rotation != 0)
+    os << "Rotation: " << vp.rotation << "\n";
+  return os;
 }
 
 std::istream &fractals::operator>>(std::istream &is,
@@ -39,6 +43,8 @@ std::istream &fractals::operator>>(std::istream &is,
       is >> vp.shader.colour_scheme;
     else if (key == "Colour-gradient")
       is >> vp.shader.colour_gradient;
+    else if (key == "Rotation")
+      is >> vp.rotation;
     else
       break;
   }

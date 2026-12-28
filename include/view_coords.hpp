@@ -24,6 +24,11 @@ class view_coords {
   // display.
   double pixel_aspect = 1.0;
 
+  // The anticlockwise angle in radians from the real axis to the bottom edge of
+  // the display. So the image is rotated clockwise by this angle, around the
+  // center of the view.
+  double rotation = 0;
+
   view_coords() = default;
   view_coords(const value_type &x, const value_type &y, const value_type &r,
               int max_iterations);
@@ -55,6 +60,7 @@ class view_coords {
   // The width of a pixel
   double point_size(int w, int h) const;
   value_type point_size_full(int w, int h) const;
+  // The top left corner, before any rotation
   value_type top(int w, int h) const;
   value_type left(int w, int h) const;
 
@@ -62,6 +68,9 @@ class view_coords {
                                               double cy) const;
 
   mapped_point map_point(int w, int h, const view_coords &p) const;
+
+  // Whether the position, size and rotation are the same
+  bool same_view(const view_coords &) const;
 
   // Gets the desired precision
   int get_precision(int dps = 4) const;

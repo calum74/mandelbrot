@@ -21,6 +21,7 @@ add_library(mandelbrot
     rotational_center.cpp
     shader.cpp
     shader_impl.cpp
+    shallow_clone.cpp
     view.cpp
     view_animation.cpp
     view_coords.cpp

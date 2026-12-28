@@ -17,10 +17,11 @@ calculate_orbit(const fractals::view_coords &view, int w, int h, int x, int y,
 
   const fractals::plane<high_precision_real, delta_real> coords(view, w, h);
   const auto max_norm = coords.w * coords.h; // Not correct
+  const auto start = coords(x, y);
 
   mandelbrot::basic_orbit<high_precision_type,
                           mandelbrot::mandelbrot_calculation<N>>
-      orbit(high_precision_type{coords.get_x(x), coords.get_y(y)});
+      orbit(high_precision_type{start.x, start.y});
 
   fractals::displayed_orbit output;
   for (int iteration = 0; !mandelbrot::escaped(*orbit) &&
@@ -31,10 +32,9 @@ calculate_orbit(const fractals::view_coords &view, int w, int h, int x, int y,
     auto delta = numbers::number_cast<delta_type>(orbit.distance());
     if (numbers::norm(delta) < max_norm) {
       auto p = *orbit;
-      auto px = coords.to_x(numbers::real_part(p));
-      auto py = coords.to_y(numbers::imag_part(p));
-      if (px >= 0 && py >= 0)
-        output.push_back({px, py, iteration});
+      if (auto pixel =
+              coords.to_pixel(numbers::real_part(p), numbers::imag_part(p)))
+        output.push_back({pixel->x, pixel->y, iteration});
     }
   }
   return output;

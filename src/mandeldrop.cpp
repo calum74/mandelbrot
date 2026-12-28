@@ -88,14 +88,12 @@ public:
     coords = {c, w, h};
     ref_x = (w / 2);
     ref_y = (h / 2);
-    c0 = {numbers::number_cast<SmallReal>(coords.x0) + numbers::number_cast<SmallReal>(coords.dx * ref_x),
-      numbers::number_cast<SmallReal>(coords.y0) + numbers::number_cast<SmallReal>(coords.dy * ref_y)};
+    auto reference = coords(ref_x, ref_y);
+    c0 = {numbers::number_cast<SmallReal>(reference.x),
+          numbers::number_cast<SmallReal>(reference.y)};
     reference_orbit = {
         mandelbrot::make_basic_orbit<Calculation>(Adaptor::map(
-            HighPrecisionType{coords.x0 + numbers::number_cast<HighPrecisionReal>(
-                                              coords.dx * ref_x),
-                              coords.y0 + numbers::number_cast<HighPrecisionReal>(
-                                              coords.dy * ref_y)})),
+            HighPrecisionType{reference.x, reference.y})),
         max_iterations, stop};
   }
 
@@ -117,8 +115,8 @@ public:
   // Look up the actual coordinates (or in this case, the delta from the center
   // (ref_x, ref_y)) from the plane.
   double calculate(int x, int y) const override {
-    DeltaType delta = Adaptor::map_delta(
-        DeltaType{coords.dx * (x - ref_x), coords.dy * (y - ref_y)}, c0);
+    auto d = coords.get_delta(x - ref_x, y - ref_y);
+    DeltaType delta = Adaptor::map_delta(DeltaType{d.x, d.y}, c0);
 
     int skipped = iterations_skipped;
     // The function `make_relative_orbit` will skip some iterations,

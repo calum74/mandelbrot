@@ -44,8 +44,8 @@ void test_plane() {
     for (int x : {0, 7, d.w}) {
       for (int y : {0, 5, d.h}) {
         auto [cx, cy] = c.map_point(d.w, d.h, x, y);
-        assert(near(to_double(cx), p.get_x(x)));
-        assert(near(to_double(cy), p.get_y(y)));
+        assert(near(to_double(cx), p(x, y).x));
+        assert(near(to_double(cy), p(x, y).y));
 
         // The inverse
         view_coords target{cx, cy, 0.1, 500};

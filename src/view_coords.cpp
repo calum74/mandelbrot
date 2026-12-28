@@ -2,8 +2,19 @@
 #include "view_parameters.hpp"
 #include "numbers/high_precision_real.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
+#include <numbers>
 #include <sstream>
+
+namespace {
+constexpr double degrees = std::numbers::pi / 180;
+
+std::pair<double, double> rotate(double x, double y, double angle) {
+  double c = std::cos(angle), s = std::sin(angle);
+  return {x * c - y * s, x * s + y * c};
+}
+} // namespace
 
 fractals::view_coords::view_coords(const value_type &x, const value_type &y,
                                    const value_type &r, int max_iterations)
@@ -14,6 +25,7 @@ fractals::view_coords::view_coords(const view_parameters &vp) {
   std::stringstream(vp.y) >> y;
   std::stringstream(vp.r) >> r;
   max_iterations = vp.max_iterations;
+  rotation = vp.rotation * degrees;
 }
 
 void fractals::view_coords::write(view_parameters&vp) const {
@@ -31,6 +43,7 @@ void fractals::view_coords::write(view_parameters&vp) const {
   vp.r = sr.str();
 
   vp.max_iterations = max_iterations;
+  vp.rotation = rotation / degrees;
 }
 
 std::pair<double, double> fractals::view_coords::display_size(int w,
@@ -43,8 +56,10 @@ fractals::view_coords fractals::view_coords::scroll(int w, int h, int dx,
   auto result = *this;
   auto [pw, ph] = display_size(w, h);
   auto size = std::min(pw, ph);
-  result.y -= r * (2.0 * dy * pixel_aspect / size);
-  result.x += r * (2.0 * dx / size);
+  auto [u, v] =
+      rotate(2.0 * dx / size, -2.0 * dy * pixel_aspect / size, rotation);
+  result.x += r * u;
+  result.y += r * v;
   return result;
 }
 
@@ -67,8 +82,10 @@ fractals::view_coords::map_point(int w, int h, double cx, double cy) const {
 
   auto pixel_width = point_size_full(w, h);
 
-  auto CX = x + pixel_width * (cx - pw / 2);
-  auto CY = y - pixel_width * ((cy - ph / 2) * pixel_aspect);
+  auto [u, v] =
+      rotate(cx - pw / 2, -(cy - ph / 2) * pixel_aspect, rotation);
+  auto CX = x + pixel_width * u;
+  auto CY = y + pixel_width * v;
   return {CX, CY};
 }
 
@@ -81,6 +98,7 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
   view_coords new_coords;
   new_coords.max_iterations = max_iterations;
   new_coords.pixel_aspect = pixel_aspect;
+  new_coords.rotation = rotation;
   new_coords.x = CX - (CX - x) * ratio2;
   new_coords.y = CY - (CY - y) * ratio2;
   new_coords.r = r * ratio2;
@@ -146,5 +164,13 @@ fractals::view_coords::map_point(int w, int h, const view_coords &p) const {
   auto [pw, ph] = display_size(w, h);
   auto scale = std::min(pw, ph) / 2.0;
 
-  return {w / 2.0 + scale * dx, h / 2.0 - scale * dy / pixel_aspect, radius() / p.radius()};
+  auto [u, v] = rotate(dx, dy, -rotation);
+  return {w / 2.0 + scale * u, h / 2.0 - scale * v / pixel_aspect,
+          radius() / p.radius()};
 }
+
+bool fractals::view_coords::same_view(const view_coords &other) const {
+  return x == other.x && y == other.y && r == other.r &&
+         rotation == other.rotation;
+}
+

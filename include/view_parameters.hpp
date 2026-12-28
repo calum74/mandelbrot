@@ -9,6 +9,7 @@ namespace fractals {
 struct view_parameters {
   std::string x, y, r;
   int max_iterations;
+  double rotation = 0; // In degrees, see view_coords::rotation
   std::string algorithm;
   std::string title; // User-defined string
 

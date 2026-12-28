@@ -79,8 +79,8 @@ public:
   // center (ref_x, ref_y)) from the plane.
   double calculate(int x, int y) const override {
 
-    DeltaType delta = {coords.dx * (x - coords.pw / 2),
-                       coords.dy * (y - coords.ph / 2)};
+    auto d = coords.get_delta(x - coords.pw / 2, y - coords.ph / 2);
+    DeltaType delta = {d.x, d.y};
 
     std::lock_guard<std::mutex> lock(m);
     auto r = orbit.get(delta, max_iterations);
