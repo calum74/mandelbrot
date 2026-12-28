@@ -2,6 +2,8 @@
 //
 // Run with a directory name to write the images there.
 
+#include "animated_renderer.hpp"
+#include "calculation_metrics.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
 #include "shallow_clone.hpp"
@@ -9,6 +11,7 @@
 
 #undef NDEBUG
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -18,6 +21,7 @@
 #include <numbers>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -174,10 +178,67 @@ void test_not_found() {
   std::atomic<bool> stop = true;
   assert(!fractals::find_shallow_clone(coords, 2, stop));
 }
+
+class finished_listener : public fractals::view_listener {
+public:
+  std::atomic<int> finished = 0;
+  void calculation_started(numbers::radius, int) override {}
+  void values_changed() override {}
+  void animation_finished(const fractals::calculation_metrics &) override {}
+  void calculation_finished(const fractals::calculation_metrics &m) override {
+    if (m.fully_evaluated)
+      ++finished;
+  }
+};
+
+// Going to a clone doesn't change the maximum iterations
+void test_iterations() {
+  finished_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+  auto wait_after = [&](auto action) {
+    const int before = listener.finished;
+    action();
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (listener.finished == before) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  };
+
+  renderer.resize(size, size);
+  wait_after([&] { renderer.set_coords(get_coords(examples[0])); });
+  const int iterations = renderer.iterations();
+
+  for (int i = 0; i < 3; ++i) {
+    std::atomic<bool> stop = false;
+    auto clone =
+        fractals::find_shallow_clone(renderer.view.get_coords(), 2, stop);
+    assert(clone);
+    wait_after([&] { renderer.set_coords(clone->coords); });
+    std::cout << "Clone " << i + 1 << ": " << iterations
+              << " iterations, otherwise " << renderer.iterations() << "\n";
+    assert(renderer.iterations() != iterations);
+    renderer.view.set_max_iterations(iterations);
+
+    wait_after([&] { renderer.go_to_clone(clone->coords); });
+    assert(renderer.iterations() == iterations);
+    // Calculating the same view again
+    wait_after([&] {
+      renderer.resize(size, size);
+      renderer.calculate_async();
+    });
+    assert(renderer.iterations() == iterations);
+  }
+
+  // They are adjusted again after moving
+  wait_after([&] { renderer.zoom(2, size / 2, size / 2, false); });
+  assert(renderer.iterations() != iterations);
+}
 } // namespace
 
 int main(int argc, char **argv) {
   test_examples(argc > 1 ? argv[1] : "");
   test_not_found();
+  test_iterations();
   return 0;
 }

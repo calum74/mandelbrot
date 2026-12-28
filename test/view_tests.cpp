@@ -229,6 +229,58 @@ void test_scale_palette_during_calculation() {
   assert(std::abs(after - 126 / 5.0) < 1e-6);
 }
 
+// The gradient of a deep view isn't suitable for the initial view
+void test_reset_gradient() {
+  two_depths_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+  auto &colours = *renderer.colourMap;
+  auto get_parameters = [&] {
+    fractals::shader_parameters params;
+    colours.getParameters(params);
+    return params;
+  };
+  const auto initial = get_parameters();
+  const auto initial_colour = colours(100);
+
+  // As if we had zoomed in, including the gradients of the intermediate depths
+  auto use_deep_gradient = [&](bool auto_gradient) {
+    auto params = initial;
+    params.colour_gradient = 700;
+    params.colour_offset = 0.5;
+    params.auto_gradient = auto_gradient;
+    colours.setParameters(params);
+    colours.maybeUpdateRange(10, 50);
+    assert(colours(100) != initial_colour);
+  };
+  auto is_reset = [&] {
+    auto params = get_parameters();
+    bool result = params.colour_gradient == initial.colour_gradient &&
+                  params.colour_offset == initial.colour_offset;
+    assert(result == (colours(100) == initial_colour));
+    return result;
+  };
+
+  renderer.resize(32, 32);
+  use_deep_gradient(true);
+  renderer.set_fractal(test_fractal{}, false); // Stays in the same place
+  assert(!is_reset());
+  renderer.set_fractal(test_fractal{}, true);
+  assert(is_reset());
+
+  renderer.set_coords({0.0, 0.0, 0.01, 1000});
+  use_deep_gradient(true);
+  renderer.animate_to_here();
+  assert(is_reset());
+  renderer.cancel_animations();
+
+  // The user chose this gradient
+  renderer.set_coords({0.0, 0.0, 0.01, 1000});
+  use_deep_gradient(false);
+  renderer.animate_to_here();
+  assert(!is_reset());
+  renderer.cancel_animations();
+}
+
 void test_empty_range() {
   auto shader = fractals::make_shader();
   fractals::shader_parameters before, after;
@@ -243,6 +295,7 @@ void test_empty_range() {
 int main() {
   test_scale_palette_during_calculation();
   test_empty_range();
+  test_reset_gradient();
   test_animate_to_current_position();
   return 0;
 }

@@ -35,7 +35,9 @@ void fractals::AnimatedRenderer::calculation_finished(
     int new_iterations = metrics.discovered_depth * 2;
     // An interrupted calculation can underestimate the depth, so in that case
     // only ever increase the iterations.
-    if (metrics.fully_evaluated || new_iterations > iterations())
+    const bool fixed = fixed_iterations_view &&
+                       fixed_iterations_view->same_view(view.get_coords());
+    if (!fixed && (metrics.fully_evaluated || new_iterations > iterations()))
       view.set_max_iterations(new_iterations);
     std::unique_lock<std::shared_mutex> lock(palette_mutex);
     // The gradient is chosen using the same depths as the colours
@@ -70,6 +72,14 @@ void fractals::AnimatedRenderer::set_cursor(int x, int y) {
 
 void fractals::AnimatedRenderer::animate_to_here() {
   view.animate_to_current_position();
+
+  // This starts from the initial view, where the gradient of a deep view isn't
+  // smooth. The gradient is then adjusted during the animation, unless the user
+  // has turned that off to choose their own.
+  fractals::shader_parameters params;
+  colourMap->getParameters(params);
+  if (params.auto_gradient)
+    reset_palette();
 }
 
 void fractals::AnimatedRenderer::zoom_at_cursor() {
@@ -241,6 +251,16 @@ void fractals::AnimatedRenderer::set_coords(const view_coords &coords) {
   view.set_coords(coords, true);
 }
 
+void fractals::AnimatedRenderer::go_to_clone(const view_coords &clone) {
+  // Otherwise a few deep points would increase the iterations, and even more so
+  // for clones of clones. The clone is shallower so it doesn't need any more.
+  auto coords = clone;
+  coords.max_iterations = iterations();
+  view.set_coords(coords, false); // Stops the calculation
+  fixed_iterations_view = coords;
+  view.start_calculating();
+}
+
 std::string fractals::AnimatedRenderer::fractal_family() const {
   return view.get_fractal_family();
 }
@@ -256,6 +276,10 @@ fractals::view_coords fractals::AnimatedRenderer::initial_coords() const {
 void fractals::AnimatedRenderer::set_fractal(const fractal &f,
                                              bool init_coords) {
   view.set_fractal(f, init_coords, true);
+  // Do this after the previous calculation has stopped, because that can change
+  // the gradient
+  if (init_coords)
+    reset_palette();
 }
 
 void fractals::AnimatedRenderer::enable_auto_depth(bool enabled) {

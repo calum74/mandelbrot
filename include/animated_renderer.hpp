@@ -6,6 +6,7 @@
 #include "fractal_calculation.hpp"
 
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 
 namespace fractals {
@@ -70,9 +71,14 @@ public:
   void load(const view_parameters &params);
   void save(view_parameters &params) const;
   void set_coords(const view_coords&);
+
+  // Goes to a clone of the current view, see find_shallow_clone(). This keeps
+  // the current maximum iterations, until the view changes.
+  void go_to_clone(const view_coords &);
   std::string fractal_family() const;
   std::string fractal_name() const;
   view_coords initial_coords() const;
+  // reset_coords goes to the initial view, and also resets the gradient
   void set_fractal(const fractal&, bool reset_coords);
   void values_changed() override;
   void enable_auto_depth(bool enabled);
@@ -100,6 +106,10 @@ private:
   // Shared by the threads that are drawing.
   mutable std::shared_mutex palette_mutex;
   int move_x = 0, move_y = 0;
+
+  // Don't adjust the maximum iterations of this view. Read by the calculation,
+  // so must only be changed when that has stopped.
+  std::optional<view_coords> fixed_iterations_view;
 
   public:
   fractals::view_animation view;
