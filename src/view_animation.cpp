@@ -90,6 +90,11 @@ void fractals::view_animation::zoom(int x, int y, double ratio) {
   view.zoom(x, y, ratio);
 }
 
+void fractals::view_animation::zoom_and_rotate(double ratio, double angle,
+                                               double x, double y) {
+  view.zoom_and_rotate(ratio, angle, x, y);
+}
+
 void fractals::view_animation::scroll(int dx, int dy) { view.scroll(dx, dy); }
 
 void fractals::view_animation::set_size(int w, int h, double pixel_aspect) {

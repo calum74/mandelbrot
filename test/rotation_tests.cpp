@@ -69,6 +69,23 @@ void test_coords() {
           assert(near((after.first - cx).to_double(), 0));
           assert(near((after.second - cy).to_double(), 0));
 
+          // Nor when rotating
+          auto turned = c.zoom_and_rotate(0.8, 0.4, w, h, x, y);
+          assert(near(std::remainder(turned.rotation - rotation - 0.4,
+                                     2 * std::numbers::pi), 0));
+          after = turned.map_point(w, h, x, y);
+          assert(near((after.first - cx).to_double(), 0));
+          assert(near((after.second - cy).to_double(), 0));
+
+          // Pixels are mapped in the same way as coordinates
+          auto t = fractals::pixel_transform::zoom_and_rotate(0.8, 0.4, x, y,
+                                                              aspect);
+          auto n = turned.map_point(w, h, 11, 23);
+          auto o = c.map_point(w, h, t.a * 11 + t.b * 23 + t.dx,
+                               t.c * 11 + t.d * 23 + t.dy);
+          assert(near((n.first - o.first).to_double(), 0));
+          assert(near((n.second - o.second).to_double(), 0));
+
           // Scrolling moves the image by a number of pixels
           auto scrolled = c.scroll(w, h, 3, -2);
           assert(scrolled.rotation == rotation);
@@ -110,12 +127,81 @@ void test_quarter_turn(const char *name, const fractals::fractal &fractal,
   assert(different < 0.01 * total);
 }
 
+void test_transform_values() {
+  constexpr int size = 101;
+  using fractals::pixel_transform;
+  fractals::view_pixmap ramp(size, size, {}), dest(size, size, {});
+  auto depth = [](double x, double y) { return 100 + 2 * x + 3 * y; };
+  for (int y = 0; y < size; ++y)
+    for (int x = 0; x < size; ++x)
+      ramp(x, y) = {depth(x, y), 0};
+  auto map = [&](const pixel_transform &t, bool keep = true) {
+    return fractals::transform_values({ramp, t}, {ramp, t}, dest, keep, 3);
+  };
+
+  // Pixels that are in the same place are still accurate
+  int kept = map(pixel_transform::zoom_and_rotate(1, right_angle, 50, 50, 1));
+  assert(kept == size * size);
+  assert(near(dest(60, 50).value, depth(50, 40)));
+
+  // Otherwise the pixels are between the old ones. Interpolating a ramp is
+  // exact, but in general it isn't.
+  auto t = pixel_transform::zoom_and_rotate(1, 0.3, 50, 50, 1);
+  kept = map(t);
+  assert(kept == 1); // The center
+  int missing = 0;
+  for (int y = 0; y < size; ++y)
+    for (int x = 0; x < size; ++x) {
+      auto p = dest(x, y);
+      if (p.error == 127) {
+        ++missing;
+        assert(std::isnan(p.value));
+      } else if (x != 50 || y != 50) {
+        double u = t.a * x + t.b * y + t.dx, v = t.c * x + t.d * y + t.dy;
+        assert(p.error == 1);
+        if (u < size - 1 && v < size - 1)
+          assert(near(p.value, depth(u, v), 1e-2));
+      }
+    }
+  assert(missing > 100 && missing < size * size / 4); // The corners
+
+  // Errors are distances, so depend on the zoom
+  for (auto &p : ramp)
+    p.error = 4;
+  map(pixel_transform::zoom_and_rotate(0.5, 0.1, 50, 50, 1));
+  assert(dest(40, 40).error == 9);
+  map(pixel_transform::zoom_and_rotate(2, 0.1, 50, 50, 1));
+  assert(dest(40, 40).error == 3);
+
+  // The inside of the set is accurate, but not its edge
+  for (int y = 0; y < size; ++y)
+    for (int x = 0; x < size; ++x)
+      ramp(x, y) = {x < 50 ? 0.0 : 500.0, 0};
+  map(pixel_transform::zoom_and_rotate(1, 0.01, 50, 50, 1));
+  for (int x = 0; x < size; ++x) {
+    auto p = dest(x, 40);
+    assert(p.error == 127 || p.value == 0 || p.value == 500); // Not mixed
+    if (p.error != 127)
+      assert(p.error == (x < 50 ? 0 : 1)); // Moved by -0.1 pixels
+  }
+  map(pixel_transform::zoom_and_rotate(1, 0.01, 50, 50, 1), false);
+  assert(dest(10, 40).error == 1);
+
+  // Uses the most accurate source
+  fractals::view_pixmap bad(size, size, {7, 3});
+  fractals::transform_values({bad, {}}, {ramp, {}}, dest, true, 1);
+  assert(dest(10, 10).value == 0 && dest(10, 10).error == 0);
+}
+
 class test_listener : public fractals::view_listener {
 public:
   std::atomic<int> finished = 0;
+  std::atomic<std::uint64_t> points = 0;
   void calculation_started(numbers::radius, int) override {}
   void values_changed() override {}
-  void calculation_finished(const fractals::calculation_metrics &) override {
+  void
+  calculation_finished(const fractals::calculation_metrics &m) override {
+    points = m.points_calculated;
     ++finished;
   }
   void animation_finished(const fractals::calculation_metrics &) override {}
@@ -131,6 +217,7 @@ void test_view() {
   view.set_size(w, h);
 
   int expected = 0;
+  double rotation = 0.7;
   auto check = [&](const char *name) {
     ++expected;
     auto deadline = std::chrono::steady_clock::now() + 20s;
@@ -150,7 +237,7 @@ void test_view() {
           ++different;
     std::cout << name << ": " << different << " different\n";
     assert(different < 0.01 * w * h);
-    assert(near(view.get_coords().rotation, 0.7));
+    assert(near(view.get_coords().rotation, rotation));
   };
 
   auto coords = deep_view();
@@ -163,6 +250,31 @@ void test_view() {
   check("Zoomed in");
   view.zoom(90, 10, 2);
   check("Zoomed out");
+  view.zoom_and_rotate(0.9, 0.4, 30, 20);
+  rotation = 1.1;
+  check("Rotated again");
+
+  // A gesture, where most of the calculations are interrupted
+  for (int i = 0; i < 60; ++i) {
+    view.zoom_and_rotate(i % 2 ? 0.98 : 1.01, -0.02, 50 + i % 7, 40);
+    view.scroll(i % 3 - 1, 1);
+    std::this_thread::sleep_for(1ms);
+  }
+  rotation -= 60 * 0.02;
+  expected += 119;
+  check("Gesture");
+
+  // The inside of the set is slow, so must not be calculated again. Many of
+  // these points are always filled in, so the difference isn't that large.
+  view.set_coords({-0.2, 0.0, 0.9, 5000}, true);
+  rotation = 0;
+  check("Inside");
+  auto all = listener.points.load();
+  view.zoom_and_rotate(1, 0.5, 60, 40);
+  rotation = 0.5;
+  check("Inside, rotated");
+  std::cout << listener.points << "/" << all << " points calculated\n";
+  assert(listener.points < 0.92 * all);
 }
 
 // The orbit starts at the cursor, once the first point z=0 is excluded
@@ -203,6 +315,7 @@ void test_parameters() {
 
 int main() {
   test_coords();
+  test_transform_values();
   test_parameters();
   test_orbit();
   view_coords seahorse{-0.75, 0.1, 0.05, 1000};

@@ -109,6 +109,20 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
   return new_coords;
 }
 
+fractals::view_coords
+fractals::view_coords::zoom_and_rotate(double ratio, double angle, int w, int h,
+                                       double cx, double cy) const {
+  auto [CX, CY] = map_point(w, h, cx, cy);
+  auto result = *this;
+  const value_type u{ratio * std::cos(angle)}, v{ratio * std::sin(angle)};
+  const value_type dx = x - CX, dy = y - CY;
+  result.x = CX + dx * u - dy * v;
+  result.y = CY + dx * v + dy * u;
+  result.r = r * value_type{ratio};
+  result.rotation = std::remainder(rotation + angle, 2 * std::numbers::pi);
+  return result;
+}
+
 double fractals::view_coords::point_size(int w, int h) const {
   auto [pw, ph] = display_size(w, h);
   return r.to_double() * (2.0 / std::min(pw, ph));

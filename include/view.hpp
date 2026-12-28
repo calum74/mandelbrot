@@ -61,6 +61,12 @@ public:
   // Cancels any animations in progress
   void zoom(int x, int y, double ratio);
 
+  // Performs an instant zoom and rotation around the given point, see
+  // view_coords::zoom_and_rotate(). This is suitable for gestures, because the
+  // image stays sharp after lots of small steps.
+  // Cancels any animations in progress
+  void zoom_and_rotate(double ratio, double angle, double x, double y);
+
   // Performs an instant scroll to the given point
   // Cancels any animations in progress
   void scroll(int dx, int dy);
@@ -160,6 +166,18 @@ private:
 
   view_pixmap previous_calculation_values, current_calculation_values;
 
+  // The last finished image, or whatever there was at the start of a gesture. If
+  // each step of a gesture only used the previous one, then the image would get
+  // more and more blurred. Empty if it isn't being used.
+  view_pixmap gesture_values;
+  pixel_transform gesture_transform; // From the current view to gesture_values
+
+  // If a calculation doesn't start from scratch, then these describe the oldest
+  // values: how many iterations they used, and how far we have zoomed since.
+  bool keep_values = false; // For the next calculation
+  int kept_iterations = 0;
+  double kept_zoom = 1;
+
   class my_calculation_pixmap;
 
   int calculation_threads;
@@ -174,6 +192,7 @@ private:
   bool valid() const;
 
   void freeze_current_view();
+  void end_gesture();
   // Zooms by `ratio` around the fixed point (x,y), to `new_coords`.
   void animate_to(double x, double y, std::chrono::duration<double> duration,
                   bool wait_for_completion, const view_coords &new_coords,

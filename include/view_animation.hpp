@@ -26,6 +26,7 @@ public:
   void scroll(int dx, int dy);
 
   void zoom(int x, int y, double ratio);
+  void zoom_and_rotate(double ratio, double angle, double x, double y);
 
   // Starts animating to the current position.
   void animate_to_current_position();

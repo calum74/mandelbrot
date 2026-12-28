@@ -54,6 +54,12 @@ void fractals::view::start_calculating() {
     return;
   stop_calculating();
 
+  if (!keep_values) {
+    kept_iterations = calculation_coords.max_iterations;
+    kept_zoom = 1;
+  }
+  keep_values = false;
+
   points_completed = 0;
   points_total = std::uint64_t(width()) * height();
   points_start_time = 0;
@@ -314,6 +320,7 @@ constexpr fractals::error_value<double> missing_value{
 void fractals::view::set_size(int w, int h, double pixel_aspect) {
   stop_animating();
   stop_calculating();
+  end_gesture();
 
   calculation_coords.pixel_aspect = pixel_aspect;
 
@@ -343,6 +350,7 @@ void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
   // The current calculation is still using the old fractal
   stop_animating();
   stop_calculating();
+  end_gesture();
 
   fractal = f.create();
   symmetry_center.reset();
@@ -355,6 +363,7 @@ void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
 void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
   stop_animating();
   stop_calculating();
+  end_gesture();
 
   auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = vc;
@@ -382,6 +391,7 @@ void fractals::view::animate_to(double x, double y,
 
   stop_calculating();
   stop_animating();
+  end_gesture();
 
   previous_calculation_values = current_calculation_values;
   // The new grid isn't known yet
@@ -467,12 +477,68 @@ void fractals::view::zoom(int x, int y, double r) {
     r = 0.5;
 
   freeze_current_view();
+  end_gesture();
 
   calculation_coords = calculation_coords.zoom(r, width(), height(), x, y);
 
   map_values(values, current_calculation_values, x * (1 - r) - grid_shift.x,
              y * (1 - r) - grid_shift.y, r);
   grid_shift = {};
+  values = current_calculation_values;
+  listener->values_changed();
+  start_calculating();
+}
+
+void fractals::view::end_gesture() {
+  if (gesture_values.size() > 0)
+    gesture_values = {};
+}
+
+void fractals::view::zoom_and_rotate(double ratio, double angle, double x,
+                                     double y) {
+  if (!valid() || !(ratio > 0) || (ratio == 1 && angle == 0))
+    return;
+
+  freeze_current_view();
+
+  const pixel_transform to_pixels{1, 0, 0, 1, -grid_shift.x, -grid_shift.y};
+  if (calculation_completed || gesture_values.size() == 0) {
+    gesture_values = current_calculation_values;
+    gesture_transform = to_pixels;
+  }
+
+  const auto step = pixel_transform::zoom_and_rotate(
+      ratio, angle, x, y, calculation_coords.pixel_aspect);
+  gesture_transform = gesture_transform.after(step);
+  calculation_coords = calculation_coords.zoom_and_rotate(
+      ratio, angle, width(), height(), x, y);
+
+  // Points that seemed to be in the set could escape if there are more
+  // iterations, and zooming in can reveal details that were between them.
+  kept_zoom *= ratio;
+  const bool keep_inside =
+      kept_zoom > 0.8 &&
+      calculation_coords.max_iterations <= 1.25 * kept_iterations;
+
+  // Previous_calculation_values is only needed by animations
+  std::swap(previous_calculation_values, current_calculation_values);
+  int kept = transform_values(
+      {gesture_values, gesture_transform},
+      {previous_calculation_values, to_pixels.after(step)},
+      current_calculation_values, keep_inside,
+      calculation_threads);
+
+  // Keeping any pixels fixes the grid, which prevents most symmetries from being
+  // used. So it isn't worth it for just a few.
+  if (kept < 0.1 * current_calculation_values.size()) {
+    for (auto &p : current_calculation_values)
+      p.error = std::max(p.error, 1);
+    kept = 0;
+  }
+  keep_values = kept > 0;
+
+  grid_shift = {};
+  calculation_completed = false;
   values = current_calculation_values;
   listener->values_changed();
   start_calculating();
@@ -486,6 +552,9 @@ void fractals::view::scroll(int dx, int dy) {
   freeze_current_view();
 
   calculation_coords = calculation_coords.scroll(width(), height(), dx, dy);
+  gesture_transform =
+      gesture_transform.after({1, 0, 0, 1, double(dx), double(dy)});
+  keep_values = true;
 
   // Scroll the pixels
   // In theory, we can move these within the same buffer
@@ -531,6 +600,7 @@ void fractals::view::increase_iterations() {
 void fractals::view::stop_current_animation_and_set_as_current() {
   stop_calculating();
   stop_animating();
+  end_gesture();
 
   // TODO: Update coords and copy.
 

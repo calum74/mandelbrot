@@ -49,7 +49,11 @@ public:
   numbers::radius radius() const;
   int iterations() const;
   void scroll(int x, int y);
-  void resize(int w, int h, double pixel_aspect = 1.0);
+
+  // `pixels_per_point` is the resolution of the image relative to its size on the
+  // display. This makes shadows look the same at any resolution.
+  void resize(int w, int h, double pixel_aspect = 1.0,
+              int pixels_per_point = 1);
 
   // Gets the colours of a row of pixels. `row` has one element per column.
   // Shadows can only be drawn once the calculation has finished, so `shadows`
@@ -65,6 +69,9 @@ public:
   void enable_shading(bool enabled);
   bool shading_enabled() const;
   void zoom(double f, int x, int y, bool fix_center);
+
+  // Zooms and rotates (clockwise, in radians) around a point, for gestures
+  void zoom_and_rotate(double ratio, double angle, double x, double y);
   void update_iterations(const calculation_metrics &);
   void increase_iterations();
   void decrease_iterations();
@@ -106,6 +113,7 @@ private:
   // Shared by the threads that are drawing.
   mutable std::shared_mutex palette_mutex;
   int move_x = 0, move_y = 0;
+  int pixels_per_point = 1;
 
   // Don't adjust the maximum iterations of this view. Read by the calculation,
   // so must only be changed when that has stopped.

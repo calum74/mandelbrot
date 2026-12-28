@@ -59,6 +59,11 @@ class view_coords {
   view_coords zoom(double ratio, int w, int h, double cx, double cy,
                    const value_type &CX, const value_type &CY) const;
 
+  // Zooms and rotates around the point (cx,cy), which stays in the same place.
+  // The angle is added to `rotation`, so turns the image clockwise.
+  view_coords zoom_and_rotate(double ratio, double angle, int w, int h,
+                              double cx, double cy) const;
+
   // Zoom in on the center
   view_coords zoom(double ratio) const;
 

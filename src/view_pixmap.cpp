@@ -1,6 +1,12 @@
 #include "view_pixmap.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <future>
 #include <limits>
+#include <thread>
+#include <vector>
 
 constexpr fractals::error_value<double> missing_value{
     std::numeric_limits<double>::quiet_NaN(), 127};
@@ -58,4 +64,118 @@ void fractals::map_values(const view_pixmap &src, view_pixmap &dest, double dx,
 void fractals::invalidate_values(view_pixmap &pm) {
   for (auto &p : pm)
     p.error = 127;
+}
+
+double fractals::pixel_transform::scale() const {
+  return std::sqrt(std::abs(a * d - b * c));
+}
+
+fractals::pixel_transform
+fractals::pixel_transform::after(const pixel_transform &t) const {
+  return {a * t.a + b * t.c,        a * t.b + b * t.d,
+          c * t.a + d * t.c,        c * t.b + d * t.d,
+          a * t.dx + b * t.dy + dx, c * t.dx + d * t.dy + dy};
+}
+
+fractals::pixel_transform
+fractals::pixel_transform::zoom_and_rotate(double ratio, double angle, double x,
+                                           double y, double pixel_aspect) {
+  // Rows are numbered downwards, but the imaginary axis points up
+  const double u = ratio * std::cos(angle), v = ratio * std::sin(angle);
+  pixel_transform t{u, v * pixel_aspect, -v / pixel_aspect, u};
+  t.dx = x - (t.a * x + t.b * y);
+  t.dy = y - (t.c * x + t.d * y);
+  return t;
+}
+
+namespace {
+class pixel_sampler {
+public:
+  pixel_sampler(const fractals::pixel_source &source, bool keep_inside)
+      : src(source.values), t(source.transform), scale(t.scale()),
+        keep_inside(keep_inside) {}
+
+  fractals::error_value<double> operator()(int i, int j) const {
+    // Closer than this is the same place
+    constexpr double epsilon = 1e-4;
+    double x = t.a * i + t.b * j + t.dx, y = t.c * i + t.d * j + t.dy;
+    // This also excludes NaN
+    if (!(x > -epsilon && x < src.width() && y > -epsilon && y < src.height()))
+      return missing_value;
+    const int x0 = std::min(int(x + epsilon), src.width() - 1);
+    const int y0 = std::min(int(y + epsilon), src.height() - 1);
+    x -= x0;
+    y -= y0;
+    const bool on_column = x < epsilon, on_row = y < epsilon;
+    const auto &p00 = src(x0, y0);
+    if (on_column && on_row)
+      return {p00.value, to_error(p00.error, 0)};
+
+    const int x1 = on_column ? x0 : std::min(x0 + 1, src.width() - 1);
+    const int y1 = on_row ? y0 : std::min(y0 + 1, src.height() - 1);
+    const auto &p10 = src(x1, y0), &p01 = src(x0, y1), &p11 = src(x1, y1);
+
+    const int error =
+        std::max({p00.error, p10.error, p01.error, p11.error});
+    const int inside =
+        (p00.value == 0) + (p10.value == 0) + (p01.value == 0) + (p11.value == 0);
+    if (inside == 4)
+      return {0, to_error(error, keep_inside && error == 0 ? 0 : 1)};
+    if (inside > 0) {
+      // 0 isn't really a depth, so don't mix it with the others
+      const auto &nearest = y < 0.5 ? (x < 0.5 ? p00 : p10) : (x < 0.5 ? p01 : p11);
+      return {nearest.value, to_error(error, 1)};
+    }
+    return {(p00.value * (1 - x) + p10.value * x) * (1 - y) +
+                (p01.value * (1 - x) + p11.value * x) * y,
+            to_error(error, 1)};
+  }
+
+private:
+  const fractals::view_pixmap &src;
+  const fractals::pixel_transform t;
+  const double scale;
+  const bool keep_inside;
+
+  // Converts the distance to the new size of a pixel
+  int to_error(int error, int extra) const {
+    if (error >= missing_value.error)
+      return missing_value.error;
+    return std::min<double>(std::ceil(error / scale) + extra,
+                            missing_value.error - 1);
+  }
+};
+} // namespace
+
+int fractals::transform_values(const pixel_source &source1,
+                               const pixel_source &source2, view_pixmap &dest,
+                               bool keep_inside, int threads) {
+  const pixel_sampler sample1(source1, keep_inside),
+      sample2(source2, keep_inside);
+  constexpr int band = 32;
+  std::atomic<int> next = 0, accurate = 0;
+  auto work = [&] {
+    for (int begin; (begin = next.fetch_add(band)) < dest.height();) {
+      int count = 0;
+      for (int j = begin; j < std::min(begin + band, dest.height()); ++j)
+        for (int i = 0; i < dest.width(); ++i) {
+          auto p = sample1(i, j);
+          if (p.error > 0) {
+            auto p2 = sample2(i, j);
+            if (p2.error < p.error)
+              p = p2;
+          }
+          count += p.error == 0;
+          dest(i, j) = p;
+        }
+      accurate += count;
+    }
+  };
+  std::vector<std::future<void>> workers;
+  for (int i = 1; i < threads; ++i)
+    workers.push_back(std::async(std::launch::async, work));
+  work();
+  for (auto &w : workers)
+    w.get();
+  return accurate;
 }

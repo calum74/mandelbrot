@@ -5,6 +5,7 @@
 #include "shader_parameters.hpp"
 #include "view_coords.hpp"
 #include "view_parameters.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 
@@ -147,7 +148,9 @@ int fractals::AnimatedRenderer::iterations() const {
 
 void fractals::AnimatedRenderer::scroll(int x, int y) { view.scroll(x, y); }
 
-void fractals::AnimatedRenderer::resize(int w, int h, double pixel_aspect) {
+void fractals::AnimatedRenderer::resize(int w, int h, double pixel_aspect,
+                                        int points) {
+  pixels_per_point = std::max(points, 1);
   view.set_size(w, h, pixel_aspect);
 }
 
@@ -157,7 +160,9 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
   const int w = values.width(), h = values.height();
   const double pixel_aspect = view.get_coords().pixel_aspect;
   const int depth_offset = view.get_coords().depth_offset;
-  if (w < 2 || h < 2)
+  // Measure slopes over the same distance on the display
+  const int step = pixels_per_point;
+  if (w <= step || h <= step)
     shadows = false;
 
   // Locking each pixel separately is slow
@@ -171,11 +176,11 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
     if (std::isnan(value)) {
       row[x] = make_rgb(0, 0, 0); // Not calculated yet
     } else if (shadows) {
-      // The slope, using the previous pixel at the far edges
-      double dx = x + 1 < w ? values(x + 1, y).value - value
-                            : value - values(x - 1, y).value;
-      double dy = y + 1 < h ? values(x, y + 1).value - value
-                            : value - values(x, y - 1).value;
+      // The slope, using the previous point at the far edges
+      double dx = x + step < w ? values(x + step, y).value - value
+                               : value - values(x - step, y).value;
+      double dy = y + step < h ? values(x, y + step).value - value
+                               : value - values(x, y - step).value;
       row[x] = colours(depth, dx, dy / pixel_aspect);
     } else {
       row[x] = colours(depth);
@@ -217,6 +222,11 @@ bool fractals::AnimatedRenderer::shading_enabled() const {
 
 void fractals::AnimatedRenderer::zoom(double f, int x, int y, bool fix_center) {
   view.zoom(x, y, f);
+}
+
+void fractals::AnimatedRenderer::zoom_and_rotate(double ratio, double angle,
+                                                 double x, double y) {
+  view.zoom_and_rotate(ratio, angle, x, y);
 }
 
 void fractals::AnimatedRenderer::increase_iterations() {
