@@ -101,7 +101,20 @@ Our measurements, on an 8-thread calculation, using the bookmarks in `mandelbrot
 
 These are all views of the usual Mandelbrot set. Powers 3 and 7 were measured without the Taylor series, in 9 chaotic views: 0.4% to 2.3% of pixels were wrong using plain perturbation, 0.9% to 4.4% using BLA at 2^-40, and 8% to 63% at 2^-24.
 
-At 2^-40, the best view was 15 times faster, the median was 1.08 times faster, and the worst was 9% slower. The slower views only take a few milliseconds. To repeat this, run `bench_bilinear` with the path of `bookmarks.json`.
+At 2^-40, with the original series, the best view was 15 times faster, the median was 1.08 times faster, and the worst was 9% slower. The slower views only take a few milliseconds. To repeat this, run `bench_bilinear` with the path of `bookmarks.json`.
+
+### Is the Taylor series still needed?
+
+The table above was measured using the original limits of the Taylor series (`term_precision1` = 25 and `term_precision2` = 100 in [mandelbrot.cpp](../src/mandelbrot.cpp)). The series turned out to cause most of the wrong pixels, so the limits are now 10^4 and 10^8. "Deep" views have a radius below 1e-240. All of these use a tolerance of 2^-40.
+
+| Calculation | Wrong, power 2 | Wrong, powers 3-7 | Time, 101 views | Time, 4 deep views |
+|---|---|---|---|---|
+| Original series | 5.7% | 17.7% | 28.5s | 11.0s |
+| Original series + BLA | 5.9% | 17.5% | 6.5s | 9.9s |
+| BLA only | 0.6% | 3.0% | 6.1s | 16.2s |
+| **Strict series + BLA** | 0.4% | 2.6% | 7.3s | 10.0s |
+
+BLA alone is slow in deep views, because it can't skip iterations while epsilon is too small for a `double`. If BLA had an extended exponent, then the series and the secondary reference orbits might not be needed. The accuracy is tested by [accuracy_tests.cpp](../test/accuracy_tests.cpp).
 
 ## Other renderers
 

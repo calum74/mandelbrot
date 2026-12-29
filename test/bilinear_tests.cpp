@@ -175,7 +175,7 @@ void test_series() {
     assert(c->average_skipped() > expected);
   };
   test(mandelbrot_fractal, "-1.40116060900525796", "-0.00000000000113124",
-       "0.00000000000000897", 1062122, 100000);
+       "0.00000000000000897", 1062122, 5000);
   test(mandelbrot3_fractal, "0.5", "0.6", "1e-10", 1000, 5);
 }
 
