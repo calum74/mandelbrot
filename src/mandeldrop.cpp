@@ -1,9 +1,22 @@
+/*
+  The Mandeldrop, which is the Mandelbrot set turned inside out.
+
+  No longer needed: none of the applications offer this fractal, so everything in
+  this file is only used by the tests. To bring it back, add `mandeldrop_fractal`
+  to register_fractals.cpp.
+
+  This is also the last fractal to use a Taylor series to skip iterations. The
+  Mandelbrot sets use bilinear approximation instead, see mandelbrot.cpp.
+*/
+
 #include "numbers/number_cast.hpp"
 #include "make_fractal.hpp"
 #include "mandelbrot.hpp"
 #include "mandelbrot_adaptor.hpp"
 #include "orbit.hpp"
 
+// A simple implementation without perturbation. Not used by anything except
+// `naiveMandeldrop`.
 class SimpleMandeldrop : public fractals::fractal_calculation {
 public:
   using Real = double;
@@ -44,9 +57,12 @@ private:
   fractals::plane<Real> coords;
 };
 
+// Not used by anything.
 const fractals::fractal &naiveMandeldrop =
     fractals::make_fractal<SimpleMandeldrop>("Mandeldrop (low precision)");
 
+// Calculates the Mandeldrop using perturbation and a Taylor series. Only used by
+// the fractals below.
 template <typename Adaptor, numbers::complex LowPrecisionType,
           numbers::complex DeltaType, numbers::complex TermType,
           numbers::complex HighPrecisionType,
@@ -169,10 +185,12 @@ using MD = PerturbatedMandeldropCalculation<
     std::complex<numbers::high_precision_real<P>>,
     mandelbrot::mandelbrot_calculation<2>, Terms, TP1, TP2>;
 
+// Not used by anything. Replaced by `mandeldrop_fractal`.
 const fractals::fractal &x =
     fractals::make_fractal<MD<2, 4>, MD<2, 6>, MD<2, 10>,
                            MD<2, 16> /*, MB<20> */>("Mandeldrop");
 
+// Selects the types for `mandeldrop_fractal`.
 template <int Precision> struct mandeldrop_generator {
   using type = PerturbatedMandeldropCalculation<
       mandelbrot::mandeldrop_adaptor, std::complex<double>,
@@ -183,4 +201,5 @@ template <int Precision> struct mandeldrop_generator {
       mandelbrot::mandelbrot_calculation<2>, 4, 20, 100>;
 };
 
+// Only used by the tests.
 const fractals::fractal &mandeldrop_fractal = fractals::make_fractal<mandeldrop_generator>("Mandeldrop");

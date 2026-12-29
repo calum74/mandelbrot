@@ -355,6 +355,9 @@ namespace numbers
     return c;
   }
 
+  // Calculates 1/d.
+  //
+  // No longer needed: only used by the Mandeldrop and the tests.
   template <int N>
   high_precision_real<N> inverse(const high_precision_real<N> &d)
   {
@@ -690,6 +693,8 @@ namespace numbers
     return n[n.size() - 2] & 0xffffffff00000000ull;
   }
 
+  // No longer needed: only used by the Mandeldrop, which isn't offered by the
+  // applications.
   template <int N>
   bool valid_precision_for_inverse(const high_precision_real<N> &n)
   {

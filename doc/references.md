@@ -32,7 +32,7 @@ An introduction to perturbation, with pseudocode for rebasing, and numbers with 
 
 Covers most of the basic algorithms, including smooth colouring, distance estimates, border tracing, perturbation, and K. I. Martin's series approximation.
 
-**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). Only the Mandeldrop still uses the series, see [below](#replacing-the-taylor-series). **Not used:** border tracing. For distance estimates, see [below](#distance-estimates).
+**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). Only the Mandeldrop still uses the series, and the applications no longer offer it, see [below](#replacing-the-taylor-series). **Not used:** border tracing. For distance estimates, see [below](#distance-estimates).
 
 ## Bilinear approximation (BLA)
 

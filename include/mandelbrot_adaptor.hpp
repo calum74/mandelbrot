@@ -3,6 +3,11 @@
 
 namespace mandelbrot {
 // An "adaptor pattern" to transform the mandelbrot patterns
+//
+// No longer needed: the only user of this file is mandeldrop.cpp, which isn't
+// offered by the applications.
+
+// Leaves the Mandelbrot set as it is. Not used by anything.
 struct mandelbrot_adaptor {
   template <numbers::complex DeltaType, numbers::complex C>
   static const DeltaType &map_delta(const DeltaType &d, const C &c) {
@@ -12,6 +17,7 @@ struct mandelbrot_adaptor {
   template <numbers::complex C> static const C &map(const C &p) { return p; }
 };
 
+// Maps the Mandeldrop to the Mandelbrot set. Only used by mandeldrop.cpp.
 struct mandeldrop_adaptor {
   template <numbers::complex C> static C map(const C &z) {
     auto n = numbers::inverse(numbers::norm(z));

@@ -9,10 +9,10 @@ void register_fractals(fractals::Registry &r) {
   r.add(mandelbrot5_fractal);
   r.add(mandelbrot6_fractal);
   r.add(mandelbrot7_fractal);
-  r.add(mandeldrop_fractal);
 
   // To add custom fractals, insert them into this list, for example:
   // r.add(circle);
+  // r.add(mandeldrop_fractal);
   // r.add(experimental_fractal);
   // r.add(mandelbrot_imprecise);
 }

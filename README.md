@@ -39,8 +39,8 @@ To see this library in action, see [tutorial.cpp](test/tutorial.cpp). You can al
 | `stored_orbit<>` | orbit.hpp | A `RandomAccessOrbit`, stores all of the values from a `basic_orbit<>` in an array, typically using low precision numbers. |
 | `bilinear_table` | bilinear_table.hpp | Steps that skip many iterations of a `perturbation_orbit<>`, using bilinear approximation. |
 | `stored_bilinear_orbit<>` | orbit.hpp | A `stored_orbit<>` with a `bilinear_table`. This is what the Mandelbrot set uses. |
-| `taylor_series_orbit<>` | orbit.hpp | An `IteratedOrbit` that also calculates the Taylor series terms to any length. |
-| `stored_taylor_series_orbit<>` | orbit.hpp | A `RandomAccessOrbit` which stores the Taylor series terms in an array, and is able to skip forward to create a `perturbation_orbit<>`. |
+| `taylor_series_orbit<>` | orbit.hpp | An `IteratedOrbit` that also calculates the Taylor series terms to any length. No longer needed, only used by `stored_taylor_series_orbit<>`. |
+| `stored_taylor_series_orbit<>` | orbit.hpp | A `RandomAccessOrbit` which stores the Taylor series terms in an array, and is able to skip forward to create a `perturbation_orbit<>`. No longer needed, only used by the Mandeldrop (which the applications no longer offer) and the tests. |
 `view_coords` | view_coords.hpp | The size and position of a view.
 `view_parameters` | view_parameters.hpp | All parameters required to specify a view.
 

@@ -230,6 +230,7 @@ namespace numbers
     return {normalize(c.real()), normalize(c.imag())};
   }
 
+  // No longer needed: only used for the terms of Taylor series.
   template <typename T>
   struct normalized<std::complex<T>>
   {

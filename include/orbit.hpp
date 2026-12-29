@@ -279,6 +279,9 @@ make_naive_relative_orbit(Rel rel, auto delta) {
   each iteration.
 
   z = z_0 + A.delta + B.delta^2 + C.delta^3
+
+  No longer needed: only used by `stored_taylor_series_orbit`. The Mandelbrot
+  sets use bilinear approximation instead, see `stored_bilinear_orbit`.
 */
 template <complex OrbitType, complex TermType, IteratedOrbit ReferenceOrbit,
           int Terms>
@@ -673,6 +676,9 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
   return true;
 }
 
+// Finds the norm of the largest delta for which a Taylor series is accurate.
+//
+// No longer needed: only used by `stored_taylor_series_orbit`.
 template <int Precision1 = 10, int Precision2 = 100, complex TermType,
           std::size_t Terms>
 typename TermType::value_type
@@ -700,6 +706,9 @@ maximum_delta_norm(const std::array<TermType, Terms> &terms) {
   return max_delta_norm;
 }
 
+// Evaluates a Taylor series.
+//
+// No longer needed: only used by `stored_taylor_series_orbit`.
 template <complex DeltaType, complex TermType, std::size_t Terms>
 DeltaType evaluate_epsilon(DeltaType delta,
                            const std::array<TermType, Terms> &terms) {
@@ -725,6 +734,10 @@ DeltaType evaluate_epsilon(DeltaType delta,
   often exceed a standard `double` data type.
 
   ReferenceOrbit is the high-precision orbit.
+
+  No longer needed: only used by the Mandeldrop, which isn't offered by the
+  applications, and by the tests. The Mandelbrot sets use
+  `stored_bilinear_orbit` instead.
 */
 template <complex OrbitType, complex DeltaType, complex TermType,
           IteratedOrbit ReferenceOrbit, int Terms, int TermPrecision1,

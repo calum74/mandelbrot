@@ -49,10 +49,13 @@ namespace numbers
     using type = long double;
   };
 
+  // No longer needed: only used by the Mandeldrop, which isn't offered by the
+  // applications.
   inline bool valid_precision_for_inverse(double d) { return d >= 1e5 * std::numeric_limits<double>::epsilon(); }
 
   inline bool valid_precision(double d) { return d >= 1e7 * std::numeric_limits<double>::epsilon(); }
 
+  // No longer needed: only used by the Mandeldrop and the tests.
   inline double inverse(double d) { return 1 / d; }
 
   inline double normalize(double d) { return d; }
@@ -61,6 +64,10 @@ namespace numbers
   template <int Digits, int MinExp, int MaxExp>
   using real_number = typename make_real<Digits, MinExp, MaxExp>::type;
 
+  // The type to use for storing normalized values of T.
+  //
+  // No longer needed: only used for the terms of Taylor series, see
+  // `taylor_series_orbit`.
   template <typename T>
   struct normalized
   {

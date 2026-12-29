@@ -12,6 +12,10 @@
   I have not seen these formulae derived anywhere but they are an obvious
   generalisation of the original work by superfractalthing by K.I. Martin.
   https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set
+
+  The Taylor series coefficients are no longer needed, except for the first one,
+  `A`, which is also the derivative of the orbit. The others are only used by
+  the Mandeldrop, which isn't offered by the applications, and by the tests.
 */
 
 #pragma once
@@ -48,6 +52,8 @@ template <int N> struct calculate_epsilon<N, N> {
 // (A∂ + B∂^2 + C∂^3 ...)
 // and multiply it with the terms from (A∂ + B∂^2 + C∂^3
 // ...)^(seq_remaining-1)
+//
+// No longer needed: only used by `calculate_delta_terms`.
 template <complex TermType, std::size_t Terms>
 void distribute_terms(int delta_pow, int seq_remaining, TermType f,
                       const std::array<TermType, Terms> &previous,
@@ -63,6 +69,9 @@ void distribute_terms(int delta_pow, int seq_remaining, TermType f,
   }
 }
 
+// The factorial of n.
+//
+// No longer needed: only used by `calculate_delta_terms`.
 inline int fac(int n) {
   int m = 1;
   while (n > 1)
@@ -70,6 +79,10 @@ inline int fac(int n) {
   return m;
 }
 
+// Calculates the next terms of a Taylor series, for any number of terms.
+//
+// No longer needed: this and its specialisations are only used by
+// `mandelbrot_calculation::delta_terms`.
 template <complex TermType, std::size_t Terms, int N>
 struct calculate_delta_terms {
   static std::array<TermType, Terms>
@@ -133,10 +146,17 @@ template <int N> struct mandelbrot_calculation {
     return d + detail::calculate_epsilon<N, 0>::eval(z, e);
   }
 
+  // The first term of the Taylor series, see `delta_terms`. This is the derivative
+  // of the orbit, so unlike the other terms, it's still needed to find
+  // rotational centers and shallow clones.
   template <complex C> static C A(const C &z, const C &A_prev) {
     return choose<N, 1>() * pow<N - 1>(z) * A_prev + C{1, 0};
   }
 
+  // The second, third and fourth terms of the Taylor series.
+  //
+  // B, C and D are no longer needed: they are only used by `delta_terms` and the
+  // tests.
   template <complex C>
   static C B(const C &z, const C &A_prev, const C &B_prev) {
     return choose<N, 1>() * pow<N - 1>(z) * B_prev +
@@ -188,6 +208,8 @@ template <int N> struct mandelbrot_calculation {
   //             ...)^(n-j) )
   //
   // for the next iteration. We equate terms in ∂^n.
+  //
+  // No longer needed: only used by `taylor_series_orbit` and the tests.
   template <complex OrbitType, complex TermType, std::size_t Terms>
   static std::array<TermType, Terms>
   delta_terms(const OrbitType &z, const std::array<TermType, Terms> &previous) {
