@@ -635,11 +635,14 @@ private:
   void get_next() {
     values.push_back(number_cast<value_type>(*reference));
     entries.push_back({reference.terms});
-    // The series is exact for iterations 0 and 1. After that, if there's no
-    // limit then the terms are 0 and don't show how accurate they are. This
-    // happens when the reference orbit is exactly 0 and the power is more than
-    // the number of terms: epsilon = d + d^5 + ..., but the terms are only d.
-    if (entries.size() > 2 && !numbers::isfinite(entries.back().max_delta_norm))
+    // The series is exact for iterations 0 and 1, and for iteration 2 if there
+    // are enough terms for (z+d)^N. After that, if there's no limit then the
+    // terms are 0 and don't show how accurate they are. This happens when the
+    // reference orbit is exactly 0 and the power is more than the number of
+    // terms: epsilon = d + d^5 + ..., but the terms are only d.
+    constexpr int exact = calculation::order <= Terms ? 3 : 2;
+    if (entries.size() > exact &&
+        !numbers::isfinite(entries.back().max_delta_norm))
       entries.back().max_delta_norm = 0;
     if (entries.size() > 1)
       entries.back().limit_delta(entries[entries.size() - 2]);
