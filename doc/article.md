@@ -78,38 +78,33 @@ This has now extended our radius down to about 1e-300, but this is still not eno
 
 Unfortunately, perturbation theory does not reduce the number of iterations per pixel, meaning that at high depth, each point is still slow to calculate.
 
-To address this, we can approximate $\delta_i$ using a series of the form $\delta_i \approxeq \Delta_i = A_i\delta + B_i\delta^2 + C_i\delta^3 + ...$. Since $\delta$, our distance to the reference orbit, is extremely small at high zoom levels, $\delta^3$ might become vanishingly small.
-
-
-
-
-
-
-, if we compute to 2 terms. Providing that $\delta^2$ remains small relative to $B_i$, higher terms vanish from the equation. This gives us a way approximate the distance $\delta_i$ from the reference orbit at each iteration $i$. All we need to do is to calculate $A_i$ and $B_i$ for each iteration $i$.
-
-Exercise to the reader: Repeat this for three terms, giving an equation for $C_i$.
-
+To address this, we can approximate $\delta_i$ using a series of the form $\delta_i = A_i\delta + B_i\delta^2 + C_i\delta^3 + ...$. Since $\delta$, our distance to the reference orbit, is extremely small at high zoom levels, $\delta^3$ might become too small to affect the calculation. This gives us a way approximate the distance $\delta_i$ from the reference orbit at each iteration $i$ without iterating the entire orbit.
 
 $$
-\Delta_i = A_i\delta + B_i\delta^2 + O(\delta^3)
+\delta_i = A_i\delta + B_i\delta^2 + O(\delta^3)
 $$
 $$
-\Delta_i = 2z_{i-1}\delta_{i-1} + \delta_{i-1}^2 + \delta
+\delta_i = 2z_{i-1}\delta_{i-1} + \delta_{i-1}^2 + \delta
 $$
 $$
-         = 2z_{i-1}(A_{i-1}\delta + B_{i-1}\delta) + (A_{i-1}\delta^2 + B_{i-1}\delta)^2 + \delta
-$$
+         = 2z_{i-1}(A_{i-1}\delta + B_{i-1}\delta^2 + O(\delta^3)) + (A_{i-1}\delta + B_{i-1}\delta^2+ O(\delta^3))^2 + \delta$$
 
 $$
-         = 2z_{i-1}A_{i-1}\delta^2 + 2z_{i-1}B_{i-1}\delta + B_{i-1}^2\delta^2 + \delta + O(\delta^3)
+         = 2z_{i-1}A_{i-1}\delta + 2z_{i-1}B_{i-1}\delta^2 + A_{i-1}^2\delta^2 + \delta + O(\delta^3)
 $$
 $$
-         = (2z_{i-1}A_{i-1} + B_{i-1})\delta^2 + (2z_{i-1}B_{i-1}+1)\delta + O(\delta^3)
+         = (2z_{i-1}A_{i-1}+1)\delta + (A_{i-1}^2 + 2z_{i-1}B_{i-1})\delta^2 + O(\delta^3)
 $$
 
-Equating $\Delta$ and $\Delta^2$ terms we get $A_i = 2z_{i-1}A_{i-1} + B_{i-1}, B_i = 2z_{i-1}B_{i-1}+1$. This gives us a method to compute the series $A_i$ and $B_i$ once per image, then use a binary search to determine for which $i$ $|z_i + \Delta_i|>2$. The only snag is that this series does eventually diverge, but it can still be used to skip large numbers of iterations at each pixel.
+Equating terms in $\delta$ and $\delta^2$, we get $A_i = 2z_{i-1}A_{i-1} + 1, B_i = A_{i-1}^2 + 2z_{i-1}B_{i-1}$. This gives us a method to compute the series $A_i$ and $B_i$ once per image, then use a binary search to determine for which $i$ $|z_i + \Delta_i|>2$. The only snag is that this series does eventually diverge, but it can still be used to skip large numbers of iterations at each pixel.
 
 The idea of Taylor series expansion works for more terms, but we have shown just the first two terms in this example.
+
+Exercise to the reader: Repeat this for three terms, deriving the equation for $C_i$.
+
+## Bilinear approximation
+
+
 
 ## Further speedups
 
