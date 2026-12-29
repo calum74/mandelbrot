@@ -308,15 +308,14 @@ int main() {
     mandelbrot::orbit_manager<
         std::complex<double>,
         std::complex<numbers::high_exponent_double>,
-        std::complex<numbers::high_exponent_double>, 4, 20, 100,
         mandelbrot::basic_orbit<std::complex<double>,
                                 mandelbrot::mandelbrot_calculation<2>>>
         manager;
 
     std::atomic<bool> stop;
-    manager.new_view({0, 0}, {1, 1}, 4, std::complex{0.5, 0.5}, 100, stop);
+    manager.new_view({0, 0}, {1, 1}, std::complex{0.5, 0.5}, 100, stop);
 
-    auto orbit1 = manager.lookup({0.1, 0.1}, 100, true);
+    auto orbit1 = manager.lookup({0.1, 0.1});
 
     compare_orbits(
         orbit1,
@@ -324,7 +323,7 @@ int main() {
             std::complex{0.6, 0.6}),
         100);
 
-    auto orbit2 = manager.lookup({0.1, 0.1}, 100, true);
+    auto orbit2 = manager.lookup({0.1, 0.1});
 
     compare_orbits(
         orbit2,
@@ -332,13 +331,13 @@ int main() {
             std::complex{0.6, 0.6}),
         100);
 
-    auto orbit3 = manager.lookup({-1.0, -1.0}, 100, true);
+    auto orbit3 = manager.lookup({-1.0, -1.0});
 
     // Let's move the reference orbit
-    manager.new_view({-0.1, -0.2}, {1, 1}, 100, std::complex{0.4, 0.3}, 100,
+    manager.new_view({-0.1, -0.2}, {1, 1}, std::complex{0.4, 0.3}, 100,
                      stop);
 
-    auto orbit4 = manager.lookup({0.2, 0.3}, 100, true);
+    auto orbit4 = manager.lookup({0.2, 0.3});
     compare_orbits(
         orbit4,
         mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<2>>(
@@ -346,7 +345,7 @@ int main() {
         100);
 
     // Compare the new orbits
-    auto orbit5 = manager.lookup({0.2, 0.3}, 100, true);
+    auto orbit5 = manager.lookup({0.2, 0.3});
     compare_orbits(
         orbit5,
         mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<2>>(

@@ -42,11 +42,6 @@ public:
     return T::valid_for(c) || tail.valid_for(c);
   }
 
-  void enable_bilinear(bool enabled) override {
-    value->enable_bilinear(enabled);
-    tail.enable_bilinear(enabled);
-  }
-
 private:
   MultiPrecisionFactory<Ts...> tail;
 
@@ -83,10 +78,6 @@ public:
 
   bool valid_for(const view_coords &c) const override {
     return T::valid_for(c);
-  }
-
-  void enable_bilinear(bool enabled) override {
-    value->enable_bilinear(enabled);
   }
 
 private:

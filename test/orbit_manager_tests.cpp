@@ -3,6 +3,7 @@
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
 #include "orbit_manager.hpp"
+#include "rendering_sequence.hpp"
 
 #undef NDEBUG
 #include <cassert>
@@ -15,10 +16,9 @@ using namespace std::literals::chrono_literals;
 
 namespace {
 using C = std::complex<double>;
-using Term = std::complex<numbers::high_exponent_double>;
 using Orbit =
     mandelbrot::basic_orbit<C, mandelbrot::mandelbrot_calculation<2>>;
-using Manager = mandelbrot::orbit_manager<C, C, Term, 4, 25, 100, Orbit>;
+using Manager = mandelbrot::orbit_manager<C, C, Orbit>;
 
 // Checks orbits throughout a view against a simple calculation
 void check(const Manager &manager, C center, double radius,
@@ -27,7 +27,7 @@ void check(const Manager &manager, C center, double radius,
     for (double x = -0.9; x < 1; x += 0.3) {
       C delta{x * radius, y * radius};
       Orbit expected{center + delta};
-      auto actual = manager.lookup(delta, max_iterations, true);
+      auto actual = manager.lookup(delta);
       for (int i = 0; i < actual.iteration(); ++i)
         ++expected;
       for (int i = 0; i < 50 && actual.iteration() < max_iterations; ++i) {
@@ -51,7 +51,7 @@ void test_views(bool wait) {
 
   auto view = [&](C delta, int iterations) {
     center += delta;
-    manager.new_view(delta, {radius, radius}, 3, Orbit{center}, iterations,
+    manager.new_view(delta, {radius, radius}, Orbit{center}, iterations,
                      stop);
     if (stop)
       return;
@@ -102,8 +102,9 @@ void test_cancelled_calculation() {
       assert(std::abs(actual->calculate(x, y) - expected->calculate(x, y)) <
              10);
 }
-// Some of the reference orbits in this view never escape, and their Taylor
-// series converge. Points that do escape must not skip to the end of them.
+
+// In this view, the reference orbit never escapes. Points that do escape must
+// not skip to the end of it.
 void test_converging_orbits() {
   constexpr int width = 240, height = 180, max_iterations = 4893;
   constexpr double x0 = -0.43260, y0 = -0.01727, r = 1.058e-2;
@@ -111,10 +112,6 @@ void test_converging_orbits() {
   std::atomic<bool> stop = false;
   auto factory = mandelbrot3_fractal.create();
   auto calculation = factory->create(coords, width, height, stop);
-  std::this_thread::sleep_for(500ms); // Wait for the secondary orbits
-
-  // Use the same order as when rendering, because the search for the number of
-  // iterations to skip starts from the result of the previous point.
   fractals::rendering_sequence sequence(width, height, 16);
   int x, y, stride;
   bool stride_changed;
@@ -140,8 +137,7 @@ void test_converging_orbits() {
 }
 
 // The initial view of each fractal. If the size is even, then the reference
-// orbit is exactly 0. For powers above 4, all of the Taylor series terms except
-// the first are then 0, which says nothing about how accurate they are.
+// orbit is exactly 0, so can't be used to skip any iterations.
 template <int Power>
 void test_initial_view(const fractals::fractal &fractal, int width,
                        int height) {
@@ -149,7 +145,6 @@ void test_initial_view(const fractals::fractal &fractal, int width,
   auto factory = fractal.create();
   auto coords = factory->initial_coords();
   auto calculation = factory->create(coords, width, height, stop);
-  std::this_thread::sleep_for(100ms); // Wait for the secondary orbits
 
   int wrong = 0;
   for (int y = 0; y < height; ++y)

@@ -5,14 +5,13 @@
 #include "orbit.hpp"
 #include "orbit_manager.hpp"
 
-// Calculate the Mandelbrot set using perturbations and
-// Taylor series to skip iterations. The algorithms are implemented in
-// orbit.hpp. The class is templated so that we can configure the data types
-// for higher resolution rendering if required.
+// Calculate the Mandelbrot set using perturbations, and bilinear approximation
+// to skip iterations. The algorithms are implemented in orbit.hpp and
+// bilinear_table.hpp. The class is templated so that we can configure the data
+// types for higher resolution rendering if required.
 template <numbers::complex LowPrecisionType, numbers::complex DeltaType,
-          numbers::complex TermType, numbers::complex HighPrecisionType,
-          mandelbrot::Calculation Calculation, int Terms, int TermPrecision1,
-          int TermPrecision2, int NumOrbits>
+          numbers::complex HighPrecisionType,
+          mandelbrot::Calculation Calculation>
 class PerturbatedMandelbrotCalculation : public fractals::fractal_calculation {
 public:
   using SmallReal = typename LowPrecisionType::value_type;
@@ -54,10 +53,8 @@ public:
     auto bounds = coords.bounds();
     orbits.new_view(
         delta, DeltaType{DeltaReal(0.5) * bounds.x, DeltaReal(0.5) * bounds.y},
-        NumOrbits, init, max_iterations, stop, bilinear);
+        init, max_iterations, stop);
   }
-
-  void enable_bilinear(bool enabled) override { bilinear = enabled; }
 
   // Are the given coordinates valid. Use this to prevent zooming out too far
   // or to select a different implementation for different resolutions.
@@ -86,20 +83,17 @@ public:
     return double(skipped_iterations) / points_calculated;
   }
 
-  mutable std::atomic<int> iterations_skipped;
-
   // Calculates a single point of the fractal, at position (x,y).
   // Look up the actual coordinates (or in this case, the delta from the
   // center (ref_x, ref_y)) from the plane.
   double calculate(int x, int y) const override {
-    auto z = orbits.lookup(get_delta(x + shift_x, y + shift_y), max_iterations,
-                           true);
+    auto z = orbits.lookup(get_delta(x + shift_x, y + shift_y));
 
     points_calculated++;
-    long skipped = z.iteration();
+    long skipped = 0;
     const bool escaped = mandelbrot::iterate_until_escaped(
         z, max_iterations, SmallReal(1 << 16),
-        bilinear ? &z.reference->get_bilinear_table() : nullptr, &skipped);
+        &z.reference->get_bilinear_table(), &skipped);
     skipped_iterations += skipped;
     if (!escaped)
       return 0;
@@ -120,8 +114,8 @@ public:
 
   double distance_between_matches(double x1, double y1, double x2, double y2,
                                   std::atomic<bool> &stop) const override {
-    auto z1 = orbits.lookup(get_delta(x1, y1), max_iterations, false);
-    auto z2 = orbits.lookup(get_delta(x2, y2), max_iterations, false);
+    auto z1 = orbits.lookup(get_delta(x1, y1));
+    auto z2 = orbits.lookup(get_delta(x2, y2));
 
     // The derivative of z2, relative to its position in pixels. We only need its
     // magnitude, so ignore any rotation.
@@ -166,9 +160,6 @@ private:
   // The maxumum number of iterations / bailout value.
   int max_iterations;
 
-  // See enable_bilinear()
-  bool bilinear = false;
-
   // A mapping from points in the image to points in the complex plane.
   fractals::plane<HighPrecisionReal, DeltaReal> coords;
 
@@ -179,11 +170,9 @@ private:
   // See set_grid_shift()
   double shift_x = 0, shift_y = 0;
 
-  // The calculated reference orbit, together with Taylor series terms for the
-  // epsilon/dz for each iteration.
-  mandelbrot::orbit_manager<LowPrecisionType, DeltaType, TermType, Terms,
-                            TermPrecision1, TermPrecision2,
-                            reference_orbit_type>
+  // The calculated reference orbit, together with a table for skipping
+  // iterations.
+  mandelbrot::orbit_manager<LowPrecisionType, DeltaType, reference_orbit_type>
       orbits;
 };
 
@@ -198,27 +187,14 @@ template <int Power> struct mandelbrot_generator {
     // When the reference orbit is too short, epsilon is reset to the value of
     // the orbit itself, so it needs the same precision as low_precision_type.
     using delta_type = numbers::complex_number<48, -2 * Precision, 0>;
-    using term_type = numbers::complex_number<0, -1000000, 1000000>;
     using high_precision_type = numbers::complex_number<Precision, 0, 0>;
 
     // The equations we need
     using calculation_type = mandelbrot::mandelbrot_calculation<Power>;
 
-    // Various fudge factors. The reason these are here is to render
-    // more quickly without introducing glitches, otherwise we would
-    // just calculate everything to the highest precision but that would be
-    // too slow.
-    static constexpr int series_terms = 4;
-    // These limit the Taylor series. Lower values can be a little faster, but
-    // cause a lot of errors in chaotic areas, see accuracy_tests.cpp.
-    static constexpr int term_precision1 = 10'000;
-    static constexpr int term_precision2 = 100'000'000;
-    static constexpr int num_orbits = Precision <= 1024 ? 3 : 1;
-
-    using type = PerturbatedMandelbrotCalculation<
-        low_precision_type, delta_type, term_type, high_precision_type,
-        calculation_type, series_terms, term_precision1, term_precision2,
-        num_orbits>;
+    using type =
+        PerturbatedMandelbrotCalculation<low_precision_type, delta_type,
+                                         high_precision_type, calculation_type>;
   };
 };
 

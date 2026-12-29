@@ -150,6 +150,37 @@ private:
   epsilon_type epsilon;
 };
 
+/*
+  The values of a stored orbit that are so close to 0 that they, or their norms,
+  could underflow. There are very few of these, and they only matter in very deep
+  views, where the distance between orbits can be even smaller.
+*/
+class small_orbit_values {
+public:
+  using value_type = std::complex<high_exponent_double>;
+
+  template <complex C> static bool is_small(const C &z) {
+    return numbers::norm(z) < typename C::value_type(1e-280);
+  }
+
+  // Must be called in order
+  void push_back(int iteration, const value_type &z) {
+    values.push_back({iteration, z});
+  }
+
+  // The value must exist
+  const value_type &operator[](int iteration) const {
+    auto i = std::lower_bound(
+        values.begin(), values.end(), iteration,
+        [](const auto &value, int n) { return value.first < n; });
+    assert(i != values.end() && i->first == iteration);
+    return i->second;
+  }
+
+private:
+  std::vector<std::pair<int, value_type>> values;
+};
+
 template <complex C, IteratedOrbit Ref> class stored_orbit {
 public:
   // Store up to max_iterations or until orbit has escaped
@@ -175,15 +206,26 @@ public:
     return values.at(n);
   }
 
+  // Only for values where small_orbit_values::is_small()
+  const auto &small_value(int n) const { return small_values[n]; }
+
   auto size() const { return values.size(); }
+
+protected:
+  const std::vector<value_type> &get_values() const { return values; }
 
 private:
   // The next value to be stored
   Ref orbit;
   std::vector<value_type> values;
+  small_orbit_values small_values;
 
   void push_next() {
     values.push_back(number_cast<C>(*orbit));
+    if (small_orbit_values::is_small(values.back()))
+      small_values.push_back(
+          static_cast<int>(values.size()) - 1,
+          number_cast<small_orbit_values::value_type>(*orbit));
     ++orbit;
   }
 };
@@ -193,6 +235,38 @@ stored_orbit<C, Ref> make_stored_orbit(const Ref &r, int max_iterations,
                                        std::atomic<bool> &stop) {
   return {r, max_iterations, stop};
 }
+
+/*
+  A stored orbit, together with a table for skipping iterations of the orbits
+  relative to it. See bilinear_table.hpp.
+*/
+template <complex C, IteratedOrbit Ref>
+class stored_bilinear_orbit : public stored_orbit<C, Ref> {
+  using base = stored_orbit<C, Ref>;
+
+public:
+  stored_bilinear_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop)
+      : base(std::move(orbit), max_iterations, stop) {
+    create_table(stop);
+  }
+
+  // Not threadsafe
+  void extend(int max_iterations, std::atomic<bool> &stop) {
+    base::extend(max_iterations, stop);
+    create_table(stop);
+  }
+
+  const bilinear_table &get_bilinear_table() const { return table; }
+
+private:
+  bilinear_table table;
+
+  void create_table(const std::atomic<bool> &stop) {
+    if (!stop)
+      table = bilinear_table::create<base::calculation::order>(
+          this->get_values());
+  }
+};
 
 template <IteratedOrbit Rel>
 naive_relative_orbit<typename Rel::value_type, Rel>
@@ -223,11 +297,23 @@ public:
   // Convert the high-precision value into a low-precision value
   value_type operator*() const { return number_cast<value_type>(*orbit); }
 
+  // The value of the orbit, for when it could be too close to 0 for value_type
+  small_orbit_values::value_type small_value() const {
+    if constexpr (requires { orbit.small_value(); })
+      return number_cast<small_orbit_values::value_type>(orbit.small_value());
+    else
+      return number_cast<small_orbit_values::value_type>(*orbit);
+  }
+
   taylor_series_orbit &operator++() {
 
     // See
     // https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set
-    terms = calculation::delta_terms(**this, terms);
+    if (const auto z = **this; small_orbit_values::is_small(z))
+      terms = calculation::delta_terms(number_cast<TermType>(small_value()),
+                                       terms);
+    else
+      terms = calculation::delta_terms(z, terms);
     ++orbit;
     return *this;
   }
@@ -288,12 +374,23 @@ public:
 
   // The value of the orbit, for when it could be too close to 0 for value_type
   epsilon_type small_value() const {
-    return number_cast<epsilon_type>((*reference)[j]) + epsilon;
+    const auto z = (*reference)[j];
+    if constexpr (extended)
+      if (small_orbit_values::is_small(z))
+        return number_cast<epsilon_type>(reference->small_value(j)) + epsilon;
+    return number_cast<epsilon_type>(z) + epsilon;
   }
 
   perturbation_orbit &operator++() {
 
-    epsilon = calculation::step_epsilon((*reference)[j], epsilon, delta);
+    const auto z = (*reference)[j];
+    if (extended && small_orbit_values::is_small(z)) {
+      if constexpr (extended)
+        epsilon = calculation::step_epsilon(
+            number_cast<epsilon_type>(reference->small_value(j)), epsilon,
+            delta);
+    } else
+      epsilon = calculation::step_epsilon(z, epsilon, delta);
     epsilon = numbers::normalize(epsilon);
     n++;
     j++;
@@ -302,10 +399,13 @@ public:
   }
 
   // Skips `length` iterations using a step from the current position
-  void skip(const bilinear_step &step, int length)
-    requires std::same_as<epsilon_type, std::complex<double>>
-  {
-    epsilon = numbers::mul(step.A, epsilon) + numbers::mul(step.B, delta);
+  void skip(const bilinear_step &step, int length) {
+    if constexpr (std::same_as<epsilon_type, std::complex<double>>)
+      epsilon = numbers::mul(step.A, epsilon) + numbers::mul(step.B, delta);
+    else
+      epsilon =
+          numbers::normalize(number_cast<epsilon_type>(step.A) * epsilon +
+                             number_cast<epsilon_type>(step.B) * delta);
     n += length;
     j += length;
     maybe_reset_reference();
@@ -328,9 +428,30 @@ private:
   template <complex, complex, RandomAccessOrbit>
   friend class perturbation_orbit;
 
+  // Whether epsilon can be too small for value_type
+  static constexpr bool extended =
+      !std::same_as<epsilon_type, value_type> &&
+      requires(const ReferenceOrbit &r) { r.small_value(0); };
+
+  bool is_closer_to_0(const epsilon_type &z) const {
+    if constexpr (std::same_as<epsilon_type, std::complex<double>>)
+      return std::abs(z) < std::abs(epsilon);
+    else
+      return numbers::norm(z) < numbers::norm(epsilon);
+  }
+
   void maybe_reset_reference() {
     assert(j >= 0 && j < reference->size());
     auto z = **this;
+    if (small_orbit_values::is_small(z)) {
+      // The norms could underflow
+      const auto small = small_value();
+      if (j == reference->size() - 1 || is_closer_to_0(small)) {
+        epsilon = numbers::normalize(small);
+        j = 0;
+      }
+      return;
+    }
     if (j == (*reference).size() - 1 || escaped((*reference)[j]) ||
         numbers::norm(z) < numbers::norm(number_cast<value_type>(epsilon))) {
       // We have exceeded the bounds of the current orbit
@@ -387,8 +508,9 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
     int length;
     if (table)
       if (auto *step = table->lookup(
-              orbit.reference_iteration(), magnitude_bound(orbit.epsilon),
-              delta, max_iterations - orbit.iteration(), length)) {
+              orbit.reference_iteration(),
+              magnitude_bound(number_cast<C>(orbit.epsilon)), delta,
+              max_iterations - orbit.iteration(), length)) {
         orbit.skip(*step, length);
         detector.iterations_skipped(length - 1);
         if (skipped)
@@ -412,14 +534,15 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
     interior_detector<calculation::order> detector(z.iteration(),
                                                     max_iterations);
 
+    // This can underflow, but only if it's too small to matter
+    const double delta = magnitude_bound(number_cast<C>(z.get_delta()));
+
     while (numbers::norm(*z) <= max_norm) {
       if (z.iteration() >= max_iterations)
         return false;
 
       if (is_large(z.epsilon.real()) || is_large(z.epsilon.imag())) {
         auto fast = z.template with_delta_type<C>();
-        // This can underflow, but only if it's too small to matter
-        const double delta = magnitude_bound(fast.get_delta());
         for (double norm; (norm = numbers::norm(*fast)) <= max_norm;) {
           if (fast.iteration() >= detector.window_end() &&
               !detector.next_window(fast.iteration()))
@@ -441,7 +564,7 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
         if (numbers::norm(*z) > max_norm)
           return true;
       }
-      ++z;
+      advance(z, delta, detector);
     }
   } else if constexpr (std::is_same_v<C, std::complex<double>>) {
     interior_detector<calculation::order> detector(z.iteration(),
@@ -558,15 +681,8 @@ public:
 
   auto size() const { return entries.size(); }
 
-  // Allows iterations to be skipped by iterate_until_escaped(). Call this when
-  // the orbit is complete.
-  void create_bilinear_table() {
-    if constexpr (std::same_as<value_type, std::complex<double>>)
-      if (bilinear.empty())
-        bilinear = bilinear_table::create<calculation::order>(values);
-  }
-
-  const bilinear_table &get_bilinear_table() const { return bilinear; }
+  // Only for values where small_orbit_values::is_small()
+  const auto &small_value(int n) const { return small_values[n]; }
 
 private:
   // Finds the number of iterations it's safe to skip
@@ -685,13 +801,14 @@ private:
   // because iterating a relative orbit only needs the values, and this is far
   // better for the cache.
   std::vector<value_type> values;
+  small_orbit_values small_values;
   std::vector<Entry> entries;
-
-  // Empty unless create_bilinear_table() was called
-  bilinear_table bilinear;
 
   void get_next() {
     values.push_back(number_cast<value_type>(*reference));
+    if (small_orbit_values::is_small(values.back()))
+      small_values.push_back(static_cast<int>(values.size()) - 1,
+                             reference.small_value());
     entries.push_back({reference.terms});
     // The series is exact for iterations 0 and 1, and for iteration 2 if there
     // are enough terms for (z+d)^N. After that, if there's no limit then the
@@ -728,65 +845,6 @@ public:
       iterations_skipped = 0;
     return {*this, number_cast<epsilon_type>(delta), iterations_skipped,
             iterations_skipped, number_cast<epsilon_type>(s)};
-  }
-};
-
-/*
-A group of "secondary" reference orbits clustered around a single
-high precision "primary" reference orbit. The big idea is to make it cheap to
-create secondary orbits that are closer to the point being calculated,
-allowing it to skip a much higher number of iterations.
-
-`OrbitType` is a regular complex number like `std::complex<double>`.
-
-`TermType` is used to represent terms in the Taylor series. These should be
-high exponent values such as `std::complex<high_exponent_real>`. Otherwise the
-Taylor series will run out of iterations even for low precisions.
-
-`DeltaType` is used to represent deltas, and can be `std::complex<double>` or
-`std::complex<high_exponent_real>` depending on the precision required.
-
-`ReferenceOrbit` is a high precision reference orbit, that is iterated
-precisely once.
-*/
-template <complex OrbitType, complex DeltaType, complex TermType,
-          IteratedOrbit ReferenceOrbit, int Terms, int TermPrecision1,
-          int TermPrecision2>
-class taylor_series_cluster {
-public:
-  using calculation = typename ReferenceOrbit::calculation;
-  using value_type = OrbitType;
-  using delta_type = DeltaType;
-  using term_type = TermType;
-  using epsilon_type = DeltaType;
-
-  // We only need to store the primary orbit in low precision
-  // (although obviously it was initially calculated to high precision)
-  using primary_orbit_type = stored_orbit<value_type, ReferenceOrbit>;
-  primary_orbit_type primary_orbit;
-
-  using secondary_reference_type =
-      perturbation_orbit<value_type, delta_type, primary_orbit_type>;
-
-  using secondary_orbit_type =
-      stored_taylor_series_orbit<value_type, delta_type, term_type,
-                                 secondary_reference_type, Terms,
-                                 TermPrecision1, TermPrecision2>;
-
-  using relative_orbit = typename secondary_orbit_type::relative_orbit;
-
-  // We initially calculate the primary orbit, but don't create any secondary
-  // orbits yet
-  taylor_series_cluster(ReferenceOrbit orbit, int max_iterations,
-                        std::atomic<bool> &stop)
-      : primary_orbit(orbit, max_iterations, stop) {}
-
-  // Constructs and fully evaluates a secondary orbit
-  // (thread-safe)
-  secondary_orbit_type make_secondary_orbit(delta_type delta,
-                                            int max_iterations,
-                                            std::atomic<bool> &stop) const {
-    return {{primary_orbit, delta}, max_iterations, stop};
   }
 };
 

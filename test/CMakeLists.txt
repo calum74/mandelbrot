@@ -21,7 +21,7 @@ add_executable(aspect_tests aspect_tests.cpp)
 add_executable(symmetry_tests symmetry_tests.cpp)
 add_executable(bilinear_tests bilinear_tests.cpp)
 add_executable(accuracy_tests accuracy_tests.cpp)
-add_executable(bench_bilinear bench_bilinear.cpp)
+add_executable(bench_bookmarks bench_bookmarks.cpp)
 
 add_test(unittests tests)
 add_test(arithmetic arithmetic)

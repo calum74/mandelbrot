@@ -38,10 +38,6 @@ public:
   // Takes effect on the next calculation.
   void enable_symmetry(bool enabled);
 
-  // Whether to save time by skipping iterations using bilinear approximation,
-  // see bilinear_table.hpp. Takes effect on the next calculation.
-  void enable_bilinear(bool enabled);
-
   // How far the pixels are from their nominal position. This is less than a
   // pixel, and only changes when starting a calculation.
   pixel_symmetry::grid_shift get_grid_shift() const { return grid_shift; }
@@ -109,7 +105,6 @@ private:
   view_coords calculation_coords; // What we're currently calculating
 
   std::atomic<bool> symmetry_enabled = true;
-  std::atomic<bool> bilinear_enabled = true;
 
   // The last center of symmetry, which is often still the center after zooming.
   // Only used by the calculation, or when it's stopped.

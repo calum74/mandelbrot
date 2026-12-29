@@ -160,7 +160,6 @@ std::optional<fractals::pixel_symmetry> fractals::view::create_calculation() {
   if (enabled && !previous)
     start_search();
 
-  fractal->enable_bilinear(bilinear_enabled);
   calculation = fractal->create(coords, w, h, stop_calculation);
 
   std::optional<pixel_symmetry> result;
@@ -347,10 +346,6 @@ void fractals::view::set_threading(int n) {
 
 void fractals::view::enable_symmetry(bool enabled) {
   symmetry_enabled = enabled;
-}
-
-void fractals::view::enable_bilinear(bool enabled) {
-  bilinear_enabled = enabled;
 }
 
 void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,

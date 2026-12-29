@@ -40,7 +40,6 @@ public:
 
   void set_threading(int);
   void enable_symmetry(bool enabled); // See view::enable_symmetry()
-  void enable_bilinear(bool enabled); // See view::enable_bilinear()
   void set_fractal(const fractal &, bool, bool);
   int width() const;
   int height() const;

@@ -32,11 +32,11 @@ An introduction to perturbation, with pseudocode for rebasing, and numbers with 
 
 Covers most of the basic algorithms, including smooth colouring, distance estimates, border tracing, perturbation, and K. I. Martin's series approximation.
 
-**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). **Not used:** distance estimates and border tracing.
+**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). Only the Mandeldrop still uses the series, see [below](#replacing-the-taylor-series). **Not used:** distance estimates and border tracing.
 
 ## Bilinear approximation (BLA)
 
-BLA replaces many iterations by one linear step. We use it in [bilinear_table.hpp](../include/bilinear_table.hpp), after the Taylor series has skipped the start of the orbit.
+BLA replaces many iterations by one linear step. We use it in [bilinear_table.hpp](../include/bilinear_table.hpp) to draw Mandelbrot sets of all powers.
 
 ### Claude Heiland-Allen, "Deep zoom theory and practice (again)" (2022)
 
@@ -88,7 +88,9 @@ A renderer for web browsers, which calculates reference orbits on the GPU. Exten
 
 ### Choosing the tolerance
 
-Our measurements, on an 8-thread calculation, using the bookmarks in `mandelbrot-qt`. "Wrong" pixels differ by more than 0.01 iterations from a calculation at full precision, in 48 views of up to 60,000 iterations. Times are the total for 105 views of 100x100 pixels.
+These are our own measurements, using 8 threads and the bookmarks in `mandelbrot-qt`. "Wrong" pixels differ by more than 0.01 iterations from a calculation at full precision. Times are the total for images of 100x100 pixels.
+
+BLA was first added after a Taylor series, whose limits were the original, loose ones. Wrong pixels are from 48 views of up to 60,000 iterations, and times are from 105 views.
 
 | Tolerance | Wrong pixels | Time |
 |---|---|---|
@@ -101,20 +103,28 @@ Our measurements, on an 8-thread calculation, using the bookmarks in `mandelbrot
 
 These are all views of the usual Mandelbrot set. Powers 3 and 7 were measured without the Taylor series, in 9 chaotic views: 0.4% to 2.3% of pixels were wrong using plain perturbation, 0.9% to 4.4% using BLA at 2^-40, and 8% to 63% at 2^-24.
 
-At 2^-40, with the original series, the best view was 15 times faster, the median was 1.08 times faster, and the worst was 9% slower. The slower views only take a few milliseconds. To repeat this, run `bench_bilinear` with the path of `bookmarks.json`.
+### Replacing the Taylor series
 
-### Is the Taylor series still needed?
-
-The table above was measured using the original limits of the Taylor series (`term_precision1` = 25 and `term_precision2` = 100 in [mandelbrot.cpp](../src/mandelbrot.cpp)). The series turned out to cause most of the wrong pixels, so the limits are now 10^4 and 10^8. "Deep" views have a radius below 1e-240. All of these use a tolerance of 2^-40.
+Most of the wrong pixels above were caused by the Taylor series. Making its limits much stricter fixed this, but then BLA alone was usually just as good. "Deep" views have a radius below 1e-240.
 
 | Calculation | Wrong, power 2 | Wrong, powers 3-7 | Time, 101 views | Time, 4 deep views |
 |---|---|---|---|---|
 | Original series | 5.7% | 17.7% | 28.5s | 11.0s |
 | Original series + BLA | 5.9% | 17.5% | 6.5s | 9.9s |
-| BLA only | 0.6% | 3.0% | 6.1s | 16.2s |
-| **Strict series + BLA** | 0.4% | 2.6% | 7.3s | 10.0s |
+| Strict series + BLA | 0.4% | 2.7% | 7.5s | 10.6s |
+| Strict series + extended BLA | 0.4% | 2.6% | 7.5s | 1.3s |
+| Extended BLA, 3x3 reference orbits | 0.5% | 2.7% | 6.2s | 1.3s |
+| **Extended BLA, one reference orbit** | 0.6% | 3.0% | 6.3s | 1.2s |
 
-BLA alone is slow in deep views, because it can't skip iterations while epsilon is too small for a `double`. If BLA had an extended exponent, then the series and the secondary reference orbits might not be needed. The accuracy is tested by [accuracy_tests.cpp](../test/accuracy_tests.cpp).
+"Extended" BLA also skips iterations while epsilon is too small for a `double`. The table still contains `double`s, because each step can multiply epsilon by up to about 10^300, so a few steps are enough to bring it into range.
+
+We chose the last row, because it's the simplest and needs the least memory. The Mandelbrot sets no longer use the series or secondary reference orbits. The drawback is that some views with few iterations, or high powers, are slower: 15 of the 101 views took over 25% longer than with the strict series, but 41 were over 25% faster.
+
+The accuracy is tested by [accuracy_tests.cpp](../test/accuracy_tests.cpp). To measure the speed, run `bench_bookmarks` with the path of `bookmarks.json`.
+
+### Reference orbits that return to 0
+
+In very deep views, the reference orbit can return so close to 0 that it's too small for a `double`: 1e-407 in one view with a radius of 1e-943. Rounding this to 0 gives the wrong image, because it can still be much larger than epsilon. `small_orbit_values` in [orbit.hpp](../include/orbit.hpp) keeps these values with an extended exponent.
 
 ## Other renderers
 

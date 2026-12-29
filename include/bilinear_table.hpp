@@ -61,9 +61,8 @@ struct bilinear_step {
   bool usable() const { return max_epsilon > 0; }
 
 private:
-  // Whether the step can be calculated using a double. d can be too small for a
-  // double, but this doesn't matter unless B is far larger than A, because e
-  // isn't that small (see iterate_until_escaped()).
+  // Whether the step can be calculated using a double. If d is too small for a
+  // double but e isn't, then d only matters if B is far larger than A.
   bool in_range() const {
     constexpr double smallest = std::numeric_limits<double>::min();
     const double a = std::abs(A), b = std::abs(B);
@@ -88,8 +87,7 @@ public:
 
   // The relative error of each iteration. Other renderers use 2^-24, but this is
   // visibly wrong in chaotic areas. 2^-40 is almost as fast, and adds very few
-  // errors to those of the Taylor series. Measured using many views, see
-  // doc/references.md.
+  // errors. Measured using many views, see doc/references.md.
   static constexpr double default_tolerance = 0x1p-40;
 
   bilinear_table() = default;
@@ -134,7 +132,8 @@ public:
 
   // Finds the longest step from iteration j of the reference orbit, that's at
   // most `max_length`. `epsilon` and `delta` are upper bounds on |e| and |d|.
-  // Returns null if there isn't one, otherwise sets `length`.
+  // Returns null if there isn't one, otherwise sets `length`. It's fine for
+  // `epsilon` and `delta` to underflow to 0.
   const bilinear_step *lookup(int j, double epsilon, double delta,
                               int max_length, int &length) const {
     unsigned index = unsigned(j) - 1;
@@ -147,6 +146,7 @@ public:
     for (auto &level : levels) {
       // A step is never valid if its first half isn't
       if (index >= level.size() || next_length > max_length ||
+          !level[index].usable() ||
           !(epsilon <= level[index].max_epsilon &&
             delta <= level[index].max_delta))
         break;

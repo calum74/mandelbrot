@@ -123,47 +123,23 @@ int main() {
 
   std::cout << "Escaped after " << iterations << " iterations\n";
 
-  // Let's look at Taylor series "clusters"
+  // Bilinear approximation is another way to skip iterations, which works
+  // anywhere in the orbit. This is what we use to draw the Mandelbrot set.
 
-  // To create a cluster, we need to configure the data-types
-  // orbit_type
-  // delta_type
-  // term_type
-  // reference orbit
-  // number of taylor-series terms (3)
-  // Taylor-series precision factor.
-
-  mandelbrot::taylor_series_cluster<
-      std::complex<double>, std::complex<double>, std::complex<double>,
+  // Store the reference orbit, together with a table of steps.
+  mandelbrot::stored_bilinear_orbit<
+      std::complex<double>,
       mandelbrot::basic_orbit<std::complex<R>,
-                              mandelbrot::mandelbrot_calculation<2>>,
-      3, 20, 100>
-      cluster1{reference_orbit, 100, stop};
+                              mandelbrot::mandelbrot_calculation<2>>>
+      bilinear{reference_orbit, 100, stop};
 
-  // The constructor has evaluated the reference orbit to the
-  // specified number of iterations (or, until it has escaped, whichever is
-  // sooner).
+  std::cout << "Reference orbit contains " << bilinear.size() << " points\n";
 
-  std::cout << "Reference orbit contains " << cluster1.primary_orbit.size()
-            << " points\n";
-
-  // We can then create a secondary orbit relative within the cluster
-  auto secondary = cluster1.make_secondary_orbit({0.01, 0.0}, 100, stop);
-
-  std::cout << "Secondary orbit contains " << secondary.size() << " points\n";
-
-  iterations = 0;
-  // And then our final orbit
-  auto tertiary = secondary.make_relative_orbit({0.0, 0.01}, 100, iterations, true);
-
-  // We can then skip iterations on tertiary
-  std::cout << "Skipped " << iterations << " iterations\n";
-
-  // Iterate the tertiary orbit as before, using perturbation.
-  while (!mandelbrot::escaped(*tertiary) && iterations < 100) {
-    ++iterations;
-    ++tertiary;
-  }
+  auto z = mandelbrot::make_perturbation_orbit<std::complex<double>>(
+      bilinear, std::complex<double>{0.01, 0.01});
+  mandelbrot::iterate_until_escaped(z, 100, 4.0,
+                                    &bilinear.get_bilinear_table());
+  iterations = z.iteration();
 
   std::cout << "Escaped after " << iterations << " iterations\n";
 }
