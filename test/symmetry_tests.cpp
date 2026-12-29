@@ -78,7 +78,7 @@ void test_copies() {
               missed += x2 >= 0 && x2 < w && y2 >= 0 && y2 < h;
             }
             std::set<std::pair<int, int>> all{{x, y}};
-            s->for_each_copy(x, y, [&](int x2, int y2) {
+            s->for_each_copy(x, y, [&](int x2, int y2, auto) {
               assert(x2 >= 0 && x2 < w && y2 >= 0 && y2 < h);
               all.insert({x2, y2});
               // The shifted pixels are exactly the same distance from the center
@@ -88,7 +88,7 @@ void test_copies() {
               assert(std::abs(d(x, y) - d(x2, y2)) < 1e-9);
               // Every pixel is a copy of its copies
               bool found = false;
-              s->for_each_copy(x2, y2, [&](int x3, int y3) {
+              s->for_each_copy(x2, y2, [&](int x3, int y3, auto) {
                 found |= x3 == x && y3 == y;
               });
               assert(found);
@@ -270,13 +270,25 @@ double errors(const fractals::view &view, const fractals::fractal &fractal,
   auto calculation =
       factory->create(view.get_coords(), view.width(), view.height(), stop);
   calculation->set_grid_shift(shift_x, shift_y);
-  int count = 0;
+  int count = 0, sloping = 0, wrong_slopes = 0;
   for (int y = 0; y < view.height(); ++y)
     for (int x = 0; x < view.width(); ++x) {
-      assert(view.values(x, y).error == 0);
-      count += std::abs(view.values(x, y).value -
-                        calculation->calculate(x, y)) > 0.5;
+      const auto &p = view.values(x, y);
+      assert(p.error == 0);
+      const auto expected = calculation->calculate_slope(x, y);
+      count += std::abs(p.value - expected.value) > 0.5;
+      const double slope = std::hypot(expected.dx, expected.dy);
+      // Steeper slopes are limited
+      if (slope > 0 && slope < 2) {
+        ++sloping;
+        // Copied pixels aren't in exactly the same place
+        wrong_slopes +=
+            std::hypot(p.dx - expected.dx, p.dy - expected.dy) > 0.5 * slope;
+      }
     }
+  std::cout << "Wrong slopes: " << wrong_slopes << " of " << sloping
+            << std::endl;
+  assert(wrong_slopes <= 0.05 * sloping);
   return double(count) / (view.width() * view.height());
 }
 

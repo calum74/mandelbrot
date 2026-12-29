@@ -25,8 +25,13 @@ protected:
 
   // Values copied from other pixels, or NaN. These are stored separately so that
   // each pixel is still written at its place in the rendering sequence.
+  // `value` is written last, so that the slope can be read once it's set.
+  struct copied_value {
+    std::atomic<double> value;
+    std::atomic<float> dx, dy;
+  };
   std::optional<pixel_symmetry> symmetry;
-  std::vector<std::atomic<double>> copies;
+  std::vector<copied_value> copies;
 
   void calculate_point(int x, int y, int w) override;
   void interpolate_region(int cx, int cy, int x0, int y0, int x1, int y1);

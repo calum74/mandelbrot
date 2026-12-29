@@ -4,6 +4,22 @@
 #include <cmath>
 #include <limits>
 
+namespace {
+// The slope is about 3 when the boundary of the set is a pixel away, but it's
+// astronomical for the few points that are practically on the boundary. They
+// would then hide the slopes of all other points when they are interpolated. This
+// doesn't change the direction. A much lower limit makes chaotic areas look flat,
+// so they flash when zooming if the colour gradient is large.
+void limit_slope(fractals::sloping_value &p) {
+  constexpr double max_slope = 100;
+  const double slope = std::hypot(double(p.dx), double(p.dy));
+  if (slope > max_slope) {
+    p.dx = float(p.dx * (max_slope / slope));
+    p.dy = float(p.dy * (max_slope / slope));
+  }
+}
+} // namespace
+
 fractals::calculation_pixmap::calculation_pixmap(
     view_pixmap &pm, int stride, fractal_calculation &calculation,
     std::optional<pixel_symmetry> sym)
@@ -16,37 +32,48 @@ fractals::calculation_pixmap::calculation_pixmap(
   points_copied = 0;
 
   if (symmetry) {
-    copies = std::vector<std::atomic<double>>(pm.size());
+    copies = std::vector<copied_value>(pm.size());
     for (auto &c : copies)
-      c.store(std::numeric_limits<double>::quiet_NaN(),
-              std::memory_order_relaxed);
+      c.value.store(std::numeric_limits<double>::quiet_NaN(),
+                    std::memory_order_relaxed);
   }
 }
 
 void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
 
-  double depth;
+  sloping_value point;
   bool copied = false;
-  if (pixels(x, y).error == 0) {
-    depth = pixels(x, y).value;
+  if (const auto &p = pixels(x, y); p.error == 0) {
+    point = {p.value, p.dx, p.dy};
   } else {
     ++points_calculated;
-    depth = symmetry ? copies[x + y * pixels.width()].load(
-                           std::memory_order_relaxed)
-                     : std::numeric_limits<double>::quiet_NaN();
-    if (std::isnan(depth))
-      depth = calculation.calculate(x, y);
-    else {
-      ++points_copied;
-      copied = true;
+    if (symmetry) {
+      const auto &copy = copies[x + y * pixels.width()];
+      point.value = copy.value.load(std::memory_order_acquire);
+      copied = !std::isnan(point.value);
+      if (copied) {
+        point.dx = copy.dx.load(std::memory_order_relaxed);
+        point.dy = copy.dy.load(std::memory_order_relaxed);
+        ++points_copied;
+      }
     }
-    pixels(x, y) = {depth, 0};
+    if (!copied) {
+      point = calculation.calculate_slope(x, y);
+      limit_slope(point);
+    }
+    pixels(x, y) = {point.value, 0, point.dx, point.dy};
   }
+  const double depth = point.value;
 
   // If this was copied then so were the others
   if (symmetry && !copied)
-    symmetry->for_each_copy(x, y, [&](int x2, int y2) {
-      copies[x2 + y2 * pixels.width()].store(depth, std::memory_order_relaxed);
+    symmetry->for_each_copy(x, y, [&](int x2, int y2, const auto &turn) {
+      auto &copy = copies[x2 + y2 * pixels.width()];
+      copy.dx.store(turn.cos * point.dx - turn.sin * point.dy,
+                    std::memory_order_relaxed);
+      copy.dy.store(turn.sin * point.dx + turn.cos * point.dy,
+                    std::memory_order_relaxed);
+      copy.value.store(depth, std::memory_order_release);
     });
 
   if (depth > 0) {
@@ -97,15 +124,12 @@ void fractals::calculation_pixmap::interpolate_region_smooth(int x0, int y0,
   auto c01 = pixels(x0, y1);
   auto c11 = pixels(x1, y1);
 
-  if (c00.error>0) {
-    c00.value = c11.value;
-  }
-  if (c01.error>0) {
-    c01.value = c11.value;
-  }
-  if (c10.error>0) {
-    c10.value = c11.value;
-  }
+  if (c00.error > 0)
+    c00 = c11;
+  if (c01.error > 0)
+    c01 = c11;
+  if (c10.error > 0)
+    c10 = c11;
 
   for (int j = y0; j <= y1; ++j) {
     for (int i = x0; i <= x1; ++i) {
@@ -115,10 +139,7 @@ void fractals::calculation_pixmap::interpolate_region_smooth(int x0, int y0,
       if (new_error > 0 && new_error < p.error) {
         double px = (i - x0) / (double)(x1 - x0);
         double py = (j - y0) / (double)(y1 - y0);
-        double new_value = c00.value * (1 - px) * (1 - py) +
-                           c10.value * px * (1 - py) +
-                           c01.value * (1 - px) * py + c11.value * px * py;
-        p = {new_value, new_error};
+        p = interpolate(c00, c10, c01, c11, px, py, new_error);
       }
     }
   }

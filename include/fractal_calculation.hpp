@@ -8,6 +8,14 @@
 
 namespace fractals {
 
+// The value of a point, and how much it increases per column and per row. The
+// slope is NaN if it's unknown.
+struct sloping_value {
+  double value = 0;
+  float dx = std::numeric_limits<float>::quiet_NaN();
+  float dy = std::numeric_limits<float>::quiet_NaN();
+};
+
 /*
   The calculation of a fractal, where we can compute each (x,y) point
   independently and perhaps in parallel.
@@ -22,6 +30,11 @@ public:
 
   // Compute the point at the pixel position (x,y).
   virtual double calculate(int x, int y) const = 0;
+
+  // As above, but also finds the slope if possible.
+  virtual sloping_value calculate_slope(int x, int y) const {
+    return {calculate(x, y)};
+  }
 
   // Gets the average number of iterations, for fractals where this makes sense.
   virtual double average_iterations() const;

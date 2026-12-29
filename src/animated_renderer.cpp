@@ -165,20 +165,24 @@ void fractals::AnimatedRenderer::get_colours(int y, bool shadows,
   const int depth_offset = view.get_coords().depth_offset;
   // Measure slopes over the same distance on the display
   const int step = pixels_per_point;
-  if (w <= step || h <= step)
-    shadows = false;
+  // Whether we can use the difference between pixels if a slope is unknown.
+  // Interpolated pixels would give a different slope.
+  const bool can_measure = shadows && w > step && h > step && fully_calculated();
 
   // Locking each pixel separately is slow
   std::shared_lock<std::shared_mutex> lock(palette_mutex);
   const auto &colours = *colourMap;
 
   for (int x = 0; x < w; ++x) {
-    auto value = values(x, y).value;
+    const auto &pixel = values(x, y);
+    const double value = pixel.value;
     // 0 means that the point is inside the set
     auto depth = value == 0 ? 0 : value + depth_offset;
     if (std::isnan(value)) {
       row[x] = make_rgb(0, 0, 0); // Not calculated yet
-    } else if (shadows) {
+    } else if (shadows && !std::isnan(pixel.dx)) {
+      row[x] = colours(depth, pixel.dx * step, pixel.dy * step / pixel_aspect);
+    } else if (can_measure) {
       // The slope, using the previous point at the far edges
       double dx = x + step < w ? values(x + step, y).value - value
                                : value - values(x - step, y).value;

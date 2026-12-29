@@ -43,7 +43,7 @@ double fractals::pixel_symmetry::saving() const {
   for (int y = step / 2; y < height; y += step)
     for (int x = step / 2; x < width; x += step) {
       int same = 1;
-      for_each_copy(x, y, [&](int, int) { ++same; });
+      for_each_copy(x, y, [&](int, int, auto) { ++same; });
       calculated += 1.0 / same;
       ++total;
     }

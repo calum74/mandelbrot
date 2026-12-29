@@ -32,7 +32,7 @@ An introduction to perturbation, with pseudocode for rebasing, and numbers with 
 
 Covers most of the basic algorithms, including smooth colouring, distance estimates, border tracing, perturbation, and K. I. Martin's series approximation.
 
-**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). Only the Mandeldrop still uses the series, see [below](#replacing-the-taylor-series). **Not used:** distance estimates and border tracing.
+**Used:** perturbation, and the series approximation in `taylor_series_orbit`, which we generalised to higher powers in [mandelbrot_calculation.hpp](../include/mandelbrot_calculation.hpp). Only the Mandeldrop still uses the series, see [below](#replacing-the-taylor-series). **Not used:** border tracing. For distance estimates, see [below](#distance-estimates).
 
 ## Bilinear approximation (BLA)
 
@@ -152,4 +152,4 @@ The manual of a well-known renderer, that supports many formulae, series approxi
 
 How to estimate the distance from a point to the boundary of the set. For exterior points it's `2.|z|.ln|z| / |dz/dc|`. There is also a method for interior points. *Partly read through a summary.*
 
-**Not used**, but recommended. It would give surface normals that don't depend on neighbouring pixels, reveal filaments that are thinner than a pixel, and show which pixels need antialiasing. Shading currently uses the difference between neighbouring pixels.
+**Used:** the derivative `dz/dc`, but to find the slope of the smooth depth instead of the distance. These are closely related, because the size of the slope is `2 / (distance.ln N)`. The slopes are used for shading, and don't depend on neighbouring pixels, so images can be shaded before they are finished. See `orbit_derivative` in [orbit.hpp](../include/orbit.hpp), which also uses the bilinear approximation, and `calculate_slope()` in [mandelbrot.cpp](../src/mandelbrot.cpp). The Mandeldrop still uses the difference between neighbouring pixels. **Not used:** the distance itself, which could reveal filaments that are thinner than a pixel, and show which pixels need antialiasing; and the method for interior points.

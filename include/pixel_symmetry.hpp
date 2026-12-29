@@ -16,6 +16,11 @@ class fractal_calculation;
 */
 class pixel_symmetry {
 public:
+  // Rotates a vector (x,y) to (cos*x - sin*y, sin*x + cos*y)
+  struct rotation {
+    int cos, sin;
+  };
+
   // How far to move the pixel grid, in pixels, so that the center of rotation is
   // on a pixel or on the corner of a pixel.
   struct grid_shift {
@@ -50,25 +55,30 @@ public:
   // How many rotations leave (x,y) unchanged: 1, 2 or 4.
   int order(int x, int y) const;
 
-  // Calls fn(x2, y2) for each other pixel in the view that has the same value
-  // as (x,y).
+  // Calls fn(x2, y2, turn) for each other pixel in the view that has the same
+  // value as (x,y). `turn` is the rotation from (x,y) to (x2,y2), which also
+  // rotates its slope.
   template <typename Fn> void for_each_copy(int x, int y, Fn fn) const {
     int n = order(x, y);
     if (n >= 2)
-      call_if_visible(center_x2 - x, center_y2 - y, fn);
+      call_if_visible(center_x2 - x, center_y2 - y, half_turn, fn);
     if (n == 4) {
       int a = (center_x2 + center_y2) / 2, b = (center_y2 - center_x2) / 2;
-      call_if_visible(a - y, b + x, fn);
-      call_if_visible(y - b, a - x, fn);
+      call_if_visible(a - y, b + x, quarter_turn, fn);
+      call_if_visible(y - b, a - x, three_quarter_turn, fn);
     }
   }
 
 private:
+  static constexpr rotation quarter_turn{0, 1}, half_turn{-1, 0},
+      three_quarter_turn{0, -1};
+
   pixel_symmetry() = default;
 
-  template <typename Fn> void call_if_visible(int x, int y, Fn &fn) const {
+  template <typename Fn>
+  void call_if_visible(int x, int y, const rotation &turn, Fn &fn) const {
     if (x >= 0 && x < width && y >= 0 && y < height)
-      fn(x, y);
+      fn(x, y, turn);
   }
 
   double distance_squared(double x, double y) const;

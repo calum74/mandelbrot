@@ -1,6 +1,8 @@
 #pragma once
 #include "pixmap.hpp"
 
+#include <limits>
+
 namespace fractals {
 
 // `error` is roughly the distance in pixels to the point that really has this
@@ -8,9 +10,29 @@ namespace fractals {
 template <typename T> struct error_value {
   T value;
   int error;
+
+  // How much `value` increases per column and per row, for drawing shadows. NaN
+  // if the fractal doesn't support this.
+  float dx = std::numeric_limits<float>::quiet_NaN();
+  float dy = std::numeric_limits<float>::quiet_NaN();
 };
 
 using view_pixmap = pixmap<error_value<double>>;
+
+// Interpolates the value and slope between 4 pixels, where x and y are between 0
+// and 1. This doesn't change the size of a pixel, so the slope might need to be
+// scaled afterwards.
+inline error_value<double>
+interpolate(const error_value<double> &p00, const error_value<double> &p10,
+            const error_value<double> &p01, const error_value<double> &p11,
+            double x, double y, int error) {
+  auto mix = [&](double v00, double v10, double v01, double v11) {
+    return (v00 * (1 - x) + v10 * x) * (1 - y) + (v01 * (1 - x) + v11 * x) * y;
+  };
+  return {mix(p00.value, p10.value, p01.value, p11.value), error,
+          float(mix(p00.dx, p10.dx, p01.dx, p11.dx)),
+          float(mix(p00.dy, p10.dy, p01.dy, p11.dy))};
+}
 
 // Perform a pixel-by-pixel remapping, interpolate values and don't increase the
 // error values

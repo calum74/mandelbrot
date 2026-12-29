@@ -36,6 +36,11 @@ public:
     fractals::plane<HighPrecisionReal, DeltaReal> new_coords(c, w, h);
 
     coords = new_coords;
+    const double cos = numbers::number_cast<double>(coords.cos),
+                 sin = numbers::number_cast<double>(coords.sin);
+    column_direction = {cos, sin};
+    row_direction = numbers::number_cast<double>(coords.dy / coords.dx) *
+                    std::complex<double>{-sin, cos};
     ref_x = w / 2;
     ref_y = h / 2;
     shift_x = shift_y = 0;
@@ -87,13 +92,44 @@ public:
   // Look up the actual coordinates (or in this case, the delta from the
   // center (ref_x, ref_y)) from the plane.
   double calculate(int x, int y) const override {
+    mandelbrot::no_derivative derivative;
+    return calculate(x, y, derivative, [](const auto &, double) {});
+  }
+
+  // The depth is n + 1 - log(log|z|)/log(N) + constant, and moving the point by
+  // dc changes z by z'.dc, where z' is the derivative. This changes log|z| by
+  // the real part of z'.dc/z.
+  fractals::sloping_value calculate_slope(int x, int y) const override {
+    mandelbrot::orbit_derivative<DeltaType> derivative(coords.dx);
+    fractals::sloping_value result{0, 0, 0};
+    result.value = calculate(x, y, derivative, [&](const auto &z,
+                                                   double log_z) {
+      const auto w = numbers::number_cast<std::complex<double>>(*derivative) /
+                     numbers::number_cast<std::complex<double>>(z);
+      const double scale = -1.0 / (log_z * std::log(double(power)));
+      const double dx = scale * (w * column_direction).real();
+      const double dy = scale * (w * row_direction).real();
+      // This could only overflow if the point is practically in the set
+      if (std::isfinite(float(dx)) && std::isfinite(float(dy))) {
+        result.dx = float(dx);
+        result.dy = float(dy);
+      }
+    });
+    return result;
+  }
+
+private:
+  // Calls on_escape(z, log|z|) if the point isn't in the set
+  template <typename Derivative, typename Fn>
+  double calculate(int x, int y, Derivative &derivative, Fn on_escape) const {
     auto z = orbits.lookup(get_delta(x + shift_x, y + shift_y));
 
     points_calculated++;
     long skipped = 0;
     const bool escaped = mandelbrot::iterate_until_escaped(
         z, max_iterations, SmallReal(1 << 16),
-        &z.reference->get_bilinear_table(), &skipped);
+        &z.reference->get_bilinear_table(), &skipped,
+        derivative);
     skipped_iterations += skipped;
     if (!escaped)
       return 0;
@@ -104,8 +140,11 @@ public:
     // used for smoother rendering.
     auto zn = log2(numbers::norm(*z));
     auto nu = log2(zn) / log2(Calculation::order);
+    on_escape(*z, 0.5 * zn * std::log(2.0));
     return z.iteration() + 1 - nu;
   }
+
+public:
 
   void set_grid_shift(double x, double y) override {
     shift_x = x;
@@ -162,6 +201,9 @@ private:
 
   // A mapping from points in the image to points in the complex plane.
   fractals::plane<HighPrecisionReal, DeltaReal> coords;
+
+  // How far to move for the next column or row, relative to coords.dx
+  std::complex<double> column_direction, row_direction;
 
   // Where in the image the reference orbit is.
   // Currently always at the center of the image.

@@ -479,6 +479,73 @@ make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
 }
 
 /*
+  The derivative of an orbit with respect to its position, for finding the slope
+  of the image at a point. This is updated together with a perturbation_orbit.
+
+  It's multiplied by the size of a pixel from the beginning, because otherwise it
+  would overflow in deep views. This makes it roughly the distance between the
+  orbits of neighbouring pixels, so like epsilon, it can start off tiny.
+  Resetting the reference of the orbit doesn't affect it.
+*/
+template <complex T> class orbit_derivative {
+public:
+  using real_type = typename T::value_type;
+
+  explicit orbit_derivative(const real_type &pixel_size) : pixel{pixel_size} {}
+
+  const T &operator*() const { return value; }
+
+  // Call this before advancing `orbit` by one iteration
+  template <typename Orbit> void step(const Orbit &orbit) {
+    constexpr int order = Orbit::calculation::order;
+    if constexpr (std::same_as<T, std::complex<double>>)
+      value = numbers::mul(
+          double(order) * numbers::pow<order - 1>(number_cast<T>(*orbit)),
+          value);
+    else
+      value = T{real_type(order), real_type(0)} *
+              numbers::pow<order - 1>(number_cast<T>(orbit.small_value())) *
+              value;
+    value = numbers::normalize(value + T{pixel, real_type(0)});
+  }
+
+  void skip(const bilinear_step &step) {
+    if constexpr (std::same_as<T, std::complex<double>>)
+      value = numbers::mul(step.A, value) + pixel * step.B;
+    else
+      value = numbers::normalize(number_cast<T>(step.A) * value +
+                                 number_cast<T>(step.B) *
+                                     T{pixel, real_type(0)});
+  }
+
+  template <complex D> orbit_derivative<D> with_type() const {
+    orbit_derivative<D> result(
+        numbers::number_cast<typename D::value_type>(pixel));
+    result.value = number_cast<D>(value);
+    return result;
+  }
+
+  // Gets the value of `other`, but keeps the pixel size because that could have
+  // underflowed
+  template <complex D> void advance_to(const orbit_derivative<D> &other) {
+    value = numbers::normalize(number_cast<T>(*other));
+  }
+
+private:
+  template <complex> friend class orbit_derivative;
+  real_type pixel;
+  T value{};
+};
+
+// For when the derivative isn't needed
+struct no_derivative {
+  void step(const auto &) {}
+  void skip(const bilinear_step &) {}
+  template <complex> no_derivative with_type() const { return {}; }
+  void advance_to(no_derivative) {}
+};
+
+/*
   Advances `z` until its norm exceeds `max_norm`, returning true, or until it
   reaches `max_iterations`, returning false. Also returns false as soon as we can
   prove that `z` will never escape. `z` is only guaranteed to be up to date if it
@@ -490,20 +557,24 @@ make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
   `table` is optional, and is used to skip iterations. It must be for the
   reference orbit of `z`. Adds the number of iterations that were skipped to
   `skipped`.
+
+  `derivative` is updated together with `z`.
 */
-template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit>
+template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit,
+          typename Derivative = no_derivative>
 bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
                            int max_iterations,
                            typename C::value_type max_norm,
                            const bilinear_table *table = nullptr,
-                           long *skipped = nullptr) {
+                           long *skipped = nullptr,
+                           Derivative &&derivative = {}) {
   using calculation = typename ReferenceOrbit::calculation;
 
   if (table && table->empty())
     table = nullptr;
 
   // Advances by one or more iterations
-  [[maybe_unused]] auto advance = [&](auto &orbit, double delta,
+  [[maybe_unused]] auto advance = [&](auto &orbit, auto &slope, double delta,
                                       auto &detector) {
     int length;
     if (table)
@@ -511,12 +582,14 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
               orbit.reference_iteration(),
               magnitude_bound(number_cast<C>(orbit.epsilon)), delta,
               max_iterations - orbit.iteration(), length)) {
+        slope.skip(*step);
         orbit.skip(*step, length);
         detector.iterations_skipped(length - 1);
         if (skipped)
           *skipped += length - 1;
         return;
       }
+    slope.step(orbit);
     ++orbit;
   };
 
@@ -543,6 +616,7 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
 
       if (is_large(z.epsilon.real()) || is_large(z.epsilon.imag())) {
         auto fast = z.template with_delta_type<C>();
+        auto fast_derivative = derivative.template with_type<C>();
         for (double norm; (norm = numbers::norm(*fast)) <= max_norm;) {
           if (fast.iteration() >= detector.window_end() &&
               !detector.next_window(fast.iteration()))
@@ -550,27 +624,31 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
           if (detector.is_interior(fast, norm))
             return false;
           auto previous = fast;
-          advance(fast, delta, detector);
+          auto previous_derivative = fast_derivative;
+          advance(fast, fast_derivative, delta, detector);
           if (std::abs(fast.epsilon.real()) + std::abs(fast.epsilon.imag()) <
               min_epsilon) {
             // This could have underflowed, so repeat this step using DeltaType
             fast = previous;
+            fast_derivative = previous_derivative;
             break;
           }
         }
 
         // `delta` can underflow in `fast`, so keep the original
         z.advance_to(fast);
+        derivative.advance_to(fast_derivative);
         if (numbers::norm(*z) > max_norm)
           return true;
       }
-      advance(z, delta, detector);
+      advance(z, derivative, delta, detector);
     }
   } else if constexpr (std::is_same_v<C, std::complex<double>>) {
     interior_detector<calculation::order> detector(z.iteration(),
                                                     max_iterations);
     // Use a local copy so that it can be kept in registers
     auto local = z;
+    auto local_derivative = derivative;
     const double delta = magnitude_bound(local.get_delta());
     for (double norm; (norm = numbers::norm(*local)) <= max_norm;) {
       if (local.iteration() >= detector.window_end() &&
@@ -578,14 +656,16 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
         return false;
       if (detector.is_interior(local, norm))
         return false;
-      advance(local, delta, detector);
+      advance(local, local_derivative, delta, detector);
     }
     z = local;
+    derivative = local_derivative;
   } else {
     auto local = z;
     while (numbers::norm(*local) <= max_norm) {
       if (local.iteration() >= max_iterations)
         return false;
+      derivative.step(local);
       ++local;
     }
     z = local;

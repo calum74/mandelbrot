@@ -56,10 +56,10 @@ public:
               int pixels_per_point = 1);
 
   // Gets the colours of a row of pixels. `row` has one element per column.
-  // Shadows can only be drawn once the calculation has finished, so `shadows`
-  // should be fully_calculated(). Different rows can be drawn on different
-  // threads at the same time, as long as nothing else is called until they have
-  // finished.
+  // `shadows` can be true at any time, but fractals that don't calculate slopes
+  // only have shadows once the calculation has finished. Different rows can be
+  // drawn on different threads at the same time, as long as nothing else is
+  // called until they have finished.
   void get_colours(int y, bool shadows, RGB *row) const;
 
   // Changes to the colours. The display needs to be redrawn afterwards.

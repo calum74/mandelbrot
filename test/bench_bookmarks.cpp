@@ -82,7 +82,7 @@ result calculate(const fractals::fractal &fractal,
   std::atomic<int> next = 0;
   auto work = [&] {
     for (int i; (i = next++) < size * size;)
-      calculation->calculate(i % size, i / size);
+      calculation->calculate_slope(i % size, i / size);
   };
   {
     std::vector<std::jthread> threads;
