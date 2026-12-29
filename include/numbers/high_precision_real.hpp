@@ -525,7 +525,7 @@ namespace numbers
       high_precision_real<N> ten{10};
 
       if (digits > os.precision())
-        digits = os.precision();
+        digits = static_cast<int>(os.precision());
 
       for (int i = 0; i < digits; i++)
       {
