@@ -10,6 +10,7 @@
 */
 
 #pragma once
+#include "interior_detector.hpp"
 #include "mandelbrot_calculation.hpp"
 #include "mandelbrot_fwd.hpp"
 #include <atomic>
@@ -342,8 +343,9 @@ make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
 
 /*
   Advances `z` until its norm exceeds `max_norm`, returning true, or until it
-  reaches `max_iterations`, returning false. `z` is only guaranteed to be up to
-  date if it returns true.
+  reaches `max_iterations`, returning false. Also returns false as soon as we can
+  prove that `z` will never escape. `z` is only guaranteed to be up to date if it
+  returns true.
 
   If DeltaType has an extended exponent, then it's only needed while epsilon is
   tiny. Most iterations have a much larger epsilon, so are calculated using C.
@@ -352,6 +354,8 @@ template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit>
 bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
                            int max_iterations,
                            typename C::value_type max_norm) {
+  using calculation = typename ReferenceOrbit::calculation;
+
   if constexpr (std::is_same_v<C, std::complex<double>> &&
                 !std::is_same_v<C, DeltaType>) {
     // Well above the smallest double (2^-1022), so that anything that underflows
@@ -363,14 +367,20 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
       return x.mantissa() != 0 && x.exponent() > min_exponent;
     };
 
+    interior_detector<calculation::order> detector(z.iteration(),
+                                                    max_iterations);
+
     while (numbers::norm(*z) <= max_norm) {
       if (z.iteration() >= max_iterations)
         return false;
 
       if (is_large(z.epsilon.real()) || is_large(z.epsilon.imag())) {
         auto fast = z.template with_delta_type<C>();
-        while (numbers::norm(*fast) <= max_norm) {
-          if (fast.iteration() >= max_iterations)
+        for (double norm; (norm = numbers::norm(*fast)) <= max_norm;) {
+          if (fast.iteration() >= detector.window_end() &&
+              !detector.next_window(fast.iteration()))
+            return false;
+          if (detector.is_interior(fast, norm))
             return false;
           auto previous = fast;
           ++fast;
@@ -389,8 +399,21 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
       }
       ++z;
     }
-  } else {
+  } else if constexpr (std::is_same_v<C, std::complex<double>>) {
+    interior_detector<calculation::order> detector(z.iteration(),
+                                                    max_iterations);
     // Use a local copy so that it can be kept in registers
+    auto local = z;
+    for (double norm; (norm = numbers::norm(*local)) <= max_norm;) {
+      if (local.iteration() >= detector.window_end() &&
+          !detector.next_window(local.iteration()))
+        return false;
+      if (detector.is_interior(local, norm))
+        return false;
+      ++local;
+    }
+    z = local;
+  } else {
     auto local = z;
     while (numbers::norm(*local) <= max_norm) {
       if (local.iteration() >= max_iterations)

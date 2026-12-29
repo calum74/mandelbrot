@@ -120,6 +120,46 @@ void test_iterate(double c, int epsilon_exponent, int delta_exponent,
   }
 }
 
+// Checks that a point inside the set is detected long before max_iterations
+template <int Power>
+void test_interior(std::complex<double> c, bool expect_interior) {
+  using C = std::complex<double>;
+  constexpr int max_iterations = 2000000000;
+  std::atomic<bool> stop = false;
+  // A reference orbit for a nearby point
+  const C delta{1e-5, 2e-5};
+  auto reference = mandelbrot::make_stored_orbit<C>(
+      mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<Power>>(
+          c - delta),
+      1000, stop);
+  auto z = mandelbrot::make_perturbation_orbit<C>(reference, delta);
+
+  auto start = std::chrono::steady_clock::now();
+  bool escaped = mandelbrot::iterate_until_escaped(z, max_iterations, 65536.0);
+  assert(escaped != expect_interior);
+  // Iterating all the way would take several seconds
+  assert(std::chrono::steady_clock::now() - start < 1s);
+}
+
+void test_interiors() {
+  test_interior<2>({0, 0}, true);
+  test_interior<2>({-1, 0}, true);
+  test_interior<2>({-0.1225611668766536, 0.7448617666197442}, true);
+  // The seahorse valley, where orbits converge very slowly
+  test_interior<2>({-0.7499, 0.0001}, true);
+  test_interior<2>({-0.7501, 0.0001}, true);
+  // Inside a minibrot
+  test_interior<2>({-1.7548776662466927, 0.001}, true);
+  test_interior<3>({0.3, 0.1}, true);
+  test_interior<7>({0.3, 0.1}, true);
+
+  // Just outside. These linger near a cycle for about pi/y iterations.
+  test_interior<2>({-0.75, 0.0001}, false);
+  test_interior<2>({0.25001, 0}, false);
+  test_interior<2>({0.2500001, 0}, false);
+  test_interior<3>({0.3850, 0}, false);
+}
+
 void test_stop() {
   // The center of the main cardioid never escapes
   fractals::view_coords coords{0.0, 0.0, 1e-3, 2000000000};
@@ -161,6 +201,7 @@ int main() {
   test_iterate(-1, -500, -3000, false);
   test_iterate(-1, -790, -1200, false);
 
+  test_interiors();
   test_stop();
   return 0;
 }
