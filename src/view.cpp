@@ -58,6 +58,7 @@ void fractals::view::start_calculating() {
     kept_iterations = calculation_coords.max_iterations;
     kept_zoom = 1;
   }
+  const bool kept_values = keep_values;
   keep_values = false;
 
   points_completed = 0;
@@ -67,7 +68,7 @@ void fractals::view::start_calculating() {
   if (!animating)
     displayed_ln_r = calculation_coords.radius().ln_r();
 
-  calculation_future = std::async([&] {
+  calculation_future = std::async([&, kept_values] {
     auto start_time = std::chrono::system_clock::now();
     {
       std::unique_lock<std::mutex> m(mutex);
@@ -103,6 +104,11 @@ void fractals::view::start_calculating() {
       metrics.discovered_depth = pm.max_depth;
     }
     measure_depths(current_calculation_values, metrics);
+    // Zooming interpolates between the inside of the set and its surroundings,
+    // which gives depths that are too low. So only use the minimum of the whole
+    // image when its pixels were kept.
+    if (pm.min_depth > 0 && !kept_values)
+      metrics.displayed_min_depth = pm.min_depth;
     listener->calculation_finished(metrics);
 
     // If we are in quality animation, we can now kick off the next animation
@@ -662,11 +668,20 @@ void fractals::measure_depths(const view_pixmap &values,
   // Find the depths.
   std::vector<int> coloured_pixels;
   coloured_pixels.reserve(values.size());
+  double min_depth = 0, max_depth = 0;
   for (int i = 0; i < values.size(); ++i) {
+    // Excludes pixels that are missing (NaN) or from an unrelated view
+    if (values[i].value > 0 && values[i].error < missing_value.error) {
+      if (min_depth == 0 || values[i].value < min_depth)
+        min_depth = values[i].value;
+      max_depth = std::max(max_depth, values[i].value);
+    }
     if (values[i].error == 0 && values[i].value > 0)
       coloured_pixels.push_back(i);
   }
 
+  metrics.displayed_min_depth = min_depth;
+  metrics.displayed_max_depth = max_depth;
   metrics.non_black_points = coloured_pixels.size();
 
   if (coloured_pixels.size() > 100) {

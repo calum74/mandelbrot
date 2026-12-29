@@ -26,6 +26,12 @@ struct calculation_metrics {
   // 0 if no depth was found.
   double discovered_depth;
 
+  // The range of depths in the image when the calculation finished or was
+  // interrupted. This includes pixels kept from the previous view that haven't
+  // been visited yet. 0 if there are no depths.
+  double displayed_min_depth;
+  double displayed_max_depth;
+
   bool fully_evaluated; // True if the calculation evaluated every point
 
   // These metrics are reported only on successful completion

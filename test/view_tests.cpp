@@ -11,6 +11,7 @@
 #include <cmath>
 #include <iostream>
 #include <thread>
+#include <vector>
 
 using namespace std::literals::chrono_literals;
 
@@ -281,6 +282,92 @@ void test_reset_gradient() {
   renderer.cancel_animations();
 }
 
+// A shallow view with a deep strip on the right. After the first view, each
+// calculation stops responding after a few points until it's interrupted.
+std::atomic<int> points_until_blocked = 0;
+std::atomic<bool> block_points = false, points_blocked = false;
+
+class deep_edge_calculation : public fractals::fractal_calculation {
+public:
+  std::atomic<bool> *stop = nullptr;
+
+  void initialize(const view_coords &, int, int,
+                  std::atomic<bool> &s) override {
+    stop = &s;
+  }
+
+  double calculate(int x, int y) const override {
+    if (block_points && --points_until_blocked < 0) {
+      points_blocked = true;
+      while (!*stop)
+        std::this_thread::sleep_for(1ms);
+      return 300;
+    }
+    return x < 48 ? 300 + x + y : 5000 + x + y;
+  }
+};
+
+class deep_edge_factory : public test_factory {
+public:
+  std::shared_ptr<fractals::fractal_calculation>
+  create(const fractals::view_coords &c, int w, int h,
+         std::atomic<bool> &stop) const override {
+    auto result = std::make_shared<deep_edge_calculation>();
+    result->initialize(c, w, h, stop);
+    return result;
+  }
+};
+
+class deep_edge_fractal : public test_fractal {
+public:
+  std::shared_ptr<fractals::fractal_calculation_factory>
+  create() const override {
+    return std::make_shared<deep_edge_factory>();
+  }
+};
+
+// Rotating interrupts most calculations before they reach the deepest pixels.
+// This must not change the colours of the pixels that are still displayed.
+void test_gradient_when_rotating() {
+  two_depths_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+  auto wait_for = [](auto condition) {
+    auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!condition()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+
+  renderer.resize(64, 64);
+  renderer.enable_symmetry(false);
+  renderer.set_fractal(deep_edge_fractal{}, true);
+  wait_for([&] { return listener.finished > 0 && renderer.fully_calculated(); });
+  renderer.view.set_coords(renderer.initial_coords(), false);
+  int finished = listener.finished;
+  renderer.calculate_async();
+  wait_for([&] { return listener.finished > finished; });
+
+  auto get_colours = [&] {
+    std::vector<fractals::RGB> result;
+    for (double depth = 300; depth < 5000; depth += 10)
+      result.push_back((*renderer.colourMap)(depth));
+    return result;
+  };
+  const auto before = get_colours();
+
+  block_points = true;
+  for (int i = 0; i < 5; ++i) {
+    points_until_blocked = 3; // The top left, which is shallow
+    points_blocked = false;
+    renderer.zoom_and_rotate(1.0, 0.01, 32, 32);
+    wait_for([] { return points_blocked.load(); });
+  }
+  renderer.cancel_animations(); // Interrupts the last calculation
+  assert(get_colours() == before);
+  block_points = false;
+}
+
 void test_empty_range() {
   auto shader = fractals::make_shader();
   fractals::shader_parameters before, after;
@@ -295,6 +382,7 @@ void test_empty_range() {
 int main() {
   test_scale_palette_during_calculation();
   test_empty_range();
+  test_gradient_when_rotating();
   test_reset_gradient();
   test_animate_to_current_position();
   return 0;

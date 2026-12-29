@@ -41,10 +41,13 @@ void fractals::AnimatedRenderer::calculation_finished(
     if (!fixed && (metrics.fully_evaluated || new_iterations > iterations()))
       view.set_max_iterations(new_iterations);
     std::unique_lock<std::shared_mutex> lock(palette_mutex);
-    // The gradient is chosen using the same depths as the colours
+    // The gradient is chosen using the same depths as the colours.
+    // Use the whole image, because an interrupted calculation (for example when
+    // rotating) might not have reached the deepest pixels. Changing the gradient
+    // from a lower depth would change the colours of the pixels above it.
     const int offset = view.get_coords().depth_offset;
-    colourMap->maybeUpdateRange(metrics.min_depth + offset,
-                                metrics.discovered_depth + offset);
+    colourMap->maybeUpdateRange(metrics.displayed_min_depth + offset,
+                                metrics.displayed_max_depth + offset);
   }
 
   listener.calculation_finished(metrics);
