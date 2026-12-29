@@ -494,7 +494,8 @@ template <complex T> class orbit_derivative {
 public:
   using real_type = typename T::value_type;
 
-  explicit orbit_derivative(const real_type &pixel_size) : pixel{pixel_size} {}
+  explicit orbit_derivative(const real_type &pixel_size, const T &value = {})
+      : pixel{pixel_size}, value{value} {}
 
   const T &operator*() const { return value; }
 

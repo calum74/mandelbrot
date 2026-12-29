@@ -126,6 +126,10 @@ The accuracy is tested by [accuracy_tests.cpp](../test/accuracy_tests.cpp). To m
 
 In very deep views, the reference orbit can return so close to 0 that it's too small for a `double`: 1e-407 in one view with a radius of 1e-943. Rounding this to 0 gives the wrong image, because it can still be much larger than epsilon. `small_orbit_values` in [orbit.hpp](../include/orbit.hpp) keeps these values with an extended exponent.
 
+### Sharing iterations between pixels
+
+The orbit tree calculates a Taylor series for each tile of the image, and combines this with BLA. It was 4 times faster than BLA alone on average, with the same accuracy, but it's a prototype that the applications don't use yet. See [orbit_tree.md](orbit_tree.md#prototype-and-results).
+
 ## Other renderers
 
 ### FractalShark

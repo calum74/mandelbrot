@@ -1,6 +1,32 @@
 *This is a work in progress.*
 
-Current status: on hold.
+Claude,
+
+I would like you to prototype an idea for Mandelbrot set calculation, based on the Taylor series expansion for $\delta_i$.
+
+The algorithm is as follows:
+
+1. Start computing the terms $A_i$, $B_i$, $C_i$, $D_i$ etc for the approximation of $\delta_i$, for the central orbit of an image. Keep track of the "radius of convergence", and keep iterating this sequence until the radius of convergence shrinks to below the size of the image.
+
+2. Split into four (or two, possibly). Create 4 orbits, and 4 sequences of Taylor terms approximating the deltas from the central orbit of each of the quadrants in the original image. Calculate how to translate each orbit from the central orbit and write down the equations to do so. The original series can now be discarded?
+
+3. Carry on iterating these child orbits, until any one of these orbits diverges, i.e. the radius of convergence of the Taylor series is smaller than the tile it needs to cover. Split these orbits.
+
+4. At the end of the process, we have orbits whose radius of convergence covers the entire image.
+
+5. For each point in the image, look up its orbit, and use that to locate the escape iteration.
+
+Implement this algorithm in orbit_tree.h/cpp, and measure its accuracy and performance.
+
+I am curious whether we need to store the orbits at all, or whether we can just iterate all orbits in lock step one iteration at a time without storing anything.
+
+Please experiment and see if you can turn this into a competitive algorithm.
+
+
+
+
+
+Current status: working prototype, not yet used by the applications. See [below](#prototype-and-results).
 
 # Idea #1: The orbit-tree algorithm for rendering the Mandelbrot set
 
@@ -142,4 +168,110 @@ If a branch is fully escaped at $\delta'$, we need to check the *parent* branch,
 
 If may also be that a pixel is not escaped even at the leaf branch. In that case, we need to carry on iterating the pixel $z''_i$ until it escapes or we reach the iteration limit.
 
+# Prototype and results
 
+*Written by Claude (Claude Opus 5.6, Anthropic), 29th December 2026.*
+
+The orbit tree is competitive. At 500x500, it calculates the 105 bookmarks of `mandelbrot-qt` in 34s instead of 114s, with the same accuracy. It's in [orbit_tree.hpp](../include/orbit_tree.hpp), and [orbit_tree.cpp](../src/orbit_tree.cpp) turns it into a fractal.
+
+## What is stored
+
+The orbits don't need to be stored. A tile only consists of its current iteration:
+
+- its position $d$ relative to the reference orbit, and its radius $r$
+- $\epsilon$, the distance of its center from the reference orbit
+- the scaled terms $a_k = A_k r^k$, for $k = 1...K$.
+
+If $u = \delta/r$ is the position of a point in the tile, so $|u| \le 1$, then its orbit is at $Z_j + \epsilon + P(u)$, where $P(u) = \sum a_k u^k$. Scaling the terms means that they fit into a `double`, and that their sizes can be compared directly.
+
+A parent can be discarded once it's split. There is no search for the escape iteration, because each tile stops just before any of its points could escape, and those points are then finished individually.
+
+It isn't necessary to iterate the tiles in lock step either. They are independent, so each thread works depth first, and only keeps a short stack of tiles. The one thing that is stored is the high precision reference orbit. Strict lock step could only avoid this if tiles never went back to the start of the reference orbit (*rebasing*), but they do, and that is what prevents glitches. The reference orbit is also needed for bilinear approximation. It's small: one complex number per iteration.
+
+## Equations
+
+**Iterating:** if $z = Z_j + \epsilon$ is the center of the tile, then for $z \to z^2 + c$
+
+$\epsilon' = 2Z_j\epsilon + \epsilon^2 + d$
+
+$a'_1 = 2za_1 + r$
+
+$a'_k = 2za_k + \sum_{i+j=k} a_i a_j$
+
+For $z^N + c$, we find the first $K$ terms of $(z+P)^N$ by repeated squaring. Rebasing changes $\epsilon$ and $j$, but not $P$, because $P$ is relative to the center of the tile.
+
+**Skipping iterations:** a step $\epsilon' = A\epsilon + Bd$ from the [bilinear table](../include/bilinear_table.hpp) applies to the whole tile, if it's valid for $|\epsilon| + \sum|a_k|$ and $|d| + r$. Then $a'_1 = Aa_1 + Br$ and $a'_k = Aa_k$.
+
+**Splitting:** Theorem 1 for any number of terms. If the center of the child is at $u = \Delta$, and its radius is $s$ times the radius of its parent, then
+
+$\epsilon' = \epsilon + P(\Delta)$
+
+$a'_k = s^k \sum_{m=k}^K \binom{m}{k} a_m \Delta^{m-k}$
+
+**Radius of convergence:** a tile is split when $|a_{K-1}| + |a_K| > 2^{-40}\sum|a_k|$. This compares the last terms with the whole series, instead of with $a_1$, because $a_1$ is nearly 0 at the center of symmetrical images.
+
+**Finishing:** when a tile of at most 32 pixels needs to be split, its pixels are iterated separately, starting from $\epsilon + P(u)$. The slope starts from $P'(u)$. A tile is known to be inside the set if there is a disc that every $c$ in the tile maps into itself, see [interior_detector.hpp](../include/interior_detector.hpp).
+
+## Speed
+
+Measured on an Apple M4 with 10 threads, using all 105 bookmarks at 500x500. This includes the reference orbit and calculating slopes.
+
+| Views | Usual calculation | Orbit tree | Average speedup |
+|---|---|---|---|
+| All 105 | 114.2s | 33.6s | 4.0 |
+| 87 of power 2 | 49.5s | 14.3s | 4.5 |
+| 18 of powers 3-7 | 64.7s | 19.3s | 2.4 |
+
+The average speedup is the geometric mean over the views, so isn't dominated by the slowest ones. The tree was faster in 104 views. The best was 65 times faster, and the worst was 3% slower.
+
+As a control, the same code took 116.9s when the tolerance was 0, which stops it from using the series. So the improvement comes from the series, and not from dividing up the work differently.
+
+The speedup increases with the size of the image, because more pixels share each tile. This is for the 30 views with up to 9000 iterations:
+
+| Size | 125 | 250 | 500 | 1000 |
+|---|---|---|---|---|
+| Average speedup | 3.1 | 4.1 | 5.2 | 6.2 |
+
+## Accuracy
+
+Compared with orbits at full precision, for 300 random pixels in each of 85 views (up to 142,000 iterations, 200x200). A pixel is wrong if it differs by more than 0.01 iterations.
+
+| | Wrong |
+|---|---|
+| Usual calculation | 1.03% |
+| Orbit tree | 0.98% |
+
+This difference is too small to be significant. In the views with the most wrong pixels, both calculations get a similar number wrong, which suggests that those pixels are chaotic, so are sensitive to any rounding.
+
+## Choosing the parameters
+
+Total time and geometric mean for the 67 views with up to 60,000 iterations, at 500x500. The first table splits down to 16 pixels, and the second uses 16 terms. This was before higher powers were made faster.
+
+| Terms | 4 | 8 | 12 | **16** | 24 |
+|---|---|---|---|---|---|
+| Total | 23.4s | 15.1s | 11.3s | 10.6s | 10.1s |
+| Mean | 181ms | 84ms | 58ms | 55ms | 54ms |
+
+| Smallest tile (pixels) | 2 | 4 | 8 | 16 | **32** | 64 |
+|---|---|---|---|---|---|---|
+| Total | 17.1s | 15.0s | 15.0s | 10.6s | 10.5s | 10.7s |
+| Mean | 93ms | 68ms | 68ms | 55ms | 51ms | 55ms |
+
+Four terms, as in the original idea, aren't enough. A step with 16 terms takes 37ns, compared with about 7ns to iterate one pixel, so it's worthwhile for tiles of more than about 5 to 10 pixels.
+
+Splitting into 2 instead of 4 made no significant difference. Neither did a tolerance of $2^{-30}$ or $2^{-48}$: these were 8% faster and 9% slower than $2^{-40}$, with 0.52% and 0.43% of pixels wrong instead of 0.44%.
+
+## Limits
+
+The tree can't help when:
+
+- The time is spent on the reference orbit and its table, for example *Mandelbrot 5*, *Magnum Opus Ex* and other views with many iterations but few pixels to share them.
+- Neighbouring pixels have unrelated orbits for much of their length. In *Blackstar*, only 56% of the iterations could be shared.
+
+## What is needed to use it in the applications
+
+- It calculates an entire image at once, but the renderer asks for one point at a time in a progressive order. The prototype blocks in `initialize()` until it has finished. The renderer would need to accept tiles as they are completed.
+- It doesn't implement `set_grid_shift()` or `distance_between_matches()`, or reuse the reference orbit from the previous view.
+- It only has powers 2, 3, 6 and 7, but any others can be added to `orbit_tree_fractal()`.
+
+To repeat the measurements, run `bench_orbit_tree` with the path of `bookmarks.json`. It also accepts options such as `size=1000 terms=8 samples=300`. The tests are in [orbit_tree_tests.cpp](../test/orbit_tree_tests.cpp).

@@ -1,12 +1,718 @@
 /*
-  This file contains unfinished experiments.
+  The orbit tree: calculates a whole image by dividing it into tiles, where each
+  tile has a Taylor series that gives the orbits of all of its points. See
+  doc/orbit_tree.md.
+
+  Each tile consists of the orbit of its center, and the series
+
+    P(u) = a_1.u + a_2.u^2 + ... + a_K.u^K
+
+  where u is the position in the tile, scaled so that |u| <= 1, and P(u) is the
+  distance between the orbits of u and of the center. When P becomes inaccurate,
+  the tile is split, and the series is translated to the centers of its children.
+  Very small tiles are split into pixels, which are iterated as usual.
+
+  Only the current iteration of each tile is needed, so nothing is stored except
+  for the reference orbit. All iterations are exact except for rounding,
+  truncating the series, and the steps of the bilinear_table.
 */
 
 #pragma once
 
 #include "orbit.hpp"
+#include "plane.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <complex>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 namespace mandelbrot {
+
+// The terms a_1 ... a_K of a series without a constant term. T is a real number.
+template <typename T, int K> struct tile_series {
+  static_assert(K >= 4 && K % 4 == 0);
+
+  // Separate arrays are easier for the compiler to vectorize
+  std::array<T, K> re{}, im{};
+
+  std::complex<T> operator[](int i) const { return {re[i], im[i]}; }
+
+  void set(int i, const std::complex<T> &x) {
+    re[i] = numbers::normalize(x.real());
+    im[i] = numbers::normalize(x.imag());
+  }
+
+  static T magnitude(const T &x) {
+    if constexpr (std::same_as<T, double>)
+      return std::abs(x);
+    else
+      return x.mantissa() < 0 ? T(-x) : x;
+  }
+
+  // An upper bound on |P(u)|, where |u| <= 1
+  T bound() const {
+    if constexpr (std::same_as<T, double>) {
+      double sum[4] = {};
+      for (int i = 0; i < K; i += 4)
+        for (int j = 0; j < 4; ++j)
+          sum[j] += std::abs(re[i + j]) + std::abs(im[i + j]);
+      return sum[0] + sum[1] + sum[2] + sum[3];
+    } else {
+      T sum{};
+      for (int i = 0; i < K; ++i)
+        sum = sum + magnitude(re[i]) + magnitude(im[i]);
+      return numbers::normalize(sum);
+    }
+  }
+
+  // The size of the last terms, which indicates the size of the missing ones.
+  // Uses two terms because one of them could be 0 by symmetry.
+  T tail() const {
+    return magnitude(re[K - 1]) + magnitude(im[K - 1]) + magnitude(re[K - 2]) +
+           magnitude(im[K - 2]);
+  }
+
+  // Finds P(u) and P'(u)
+  std::pair<std::complex<T>, std::complex<T>>
+  evaluate(const std::complex<double> &u) const {
+    const std::complex<T> x{T(u.real()), T(u.imag())};
+    std::complex<T> p = (*this)[K - 1], d{};
+    for (int i = K - 2; i >= -1; --i) {
+      d = numbers::normalize(multiply(d, x) + p);
+      p = multiply(p, x);
+      if (i >= 0)
+        p = p + (*this)[i];
+      p = numbers::normalize(p);
+    }
+    return {p, d};
+  }
+
+  // Finds P(shift + scale.u) - P(shift), using Horner's method. This is
+  // Theorem 1 of doc/orbit_tree.md for any number of terms.
+  tile_series translate(const std::complex<double> &shift, double scale) const {
+    tile_series result = *this;
+    const T x(shift.real()), y(shift.imag());
+    // Start with the constant term, even though it isn't stored
+    for (int i = -1; i < K; ++i)
+      for (int j = K - 2; j >= std::max(i, 0); --j) {
+        const T re1 = result.re[j + 1], im1 = result.im[j + 1];
+        result.re[j] = numbers::normalize(result.re[j] + (re1 * x - im1 * y));
+        result.im[j] = numbers::normalize(result.im[j] + (re1 * y + im1 * x));
+      }
+    double power = scale;
+    for (int i = 0; i < K; ++i, power *= scale) {
+      result.re[i] = numbers::normalize(result.re[i] * T(power));
+      result.im[i] = numbers::normalize(result.im[i] * T(power));
+    }
+    return result;
+  }
+
+  // Multiplies by a constant
+  tile_series scale(const std::complex<T> &x) const {
+    tile_series result;
+    const T xr = x.real(), xi = x.imag();
+    for (int i = 0; i < K; ++i) {
+      result.re[i] = numbers::normalize(re[i] * xr - im[i] * xi);
+      result.im[i] = numbers::normalize(re[i] * xi + im[i] * xr);
+    }
+    return result;
+  }
+
+  // Adds P^2
+  void add_square(const tile_series &p) {
+    for (int i = 0; 2 * i + 1 < K; ++i) {
+      const T xr = p.re[i], xi = p.im[i];
+      re[2 * i + 1] = numbers::normalize(re[2 * i + 1] + (xr * xr - xi * xi));
+      im[2 * i + 1] = numbers::normalize(im[2 * i + 1] + T(2) * xr * xi);
+      add_product(p, T(2) * xr, T(2) * xi, i, i + 1);
+    }
+  }
+
+  // Adds P.Q
+  void add_product(const tile_series &p, const tile_series &q) {
+    for (int i = 0; i + 1 < K; ++i)
+      add_product(q, p.re[i], p.im[i], i, 0);
+  }
+
+  // Finds (z+P)^N - z^N, truncated to K terms
+  template <int N> tile_series step(const std::complex<T> &z) const {
+    if constexpr (N == 2) {
+      auto result = scale({T(2) * z.real(), T(2) * z.imag()});
+      result.add_square(*this);
+      return result;
+    } else {
+      return power<N>(z).second;
+    }
+  }
+
+  template <typename U> tile_series<U, K> cast() const {
+    tile_series<U, K> result;
+    for (int i = 0; i < K; ++i) {
+      result.re[i] = numbers::normalize(numbers::number_cast<U>(re[i]));
+      result.im[i] = numbers::normalize(numbers::number_cast<U>(im[i]));
+    }
+    return result;
+  }
+
+private:
+  // Finds (z+P)^N as a constant and a series. Uses repeated squaring, because a
+  // square costs half as much as a product.
+  template <int N>
+  std::pair<std::complex<T>, tile_series>
+  power(const std::complex<T> &z) const {
+    if constexpr (N == 1)
+      return {z, *this};
+    else if constexpr (N % 2 == 0) {
+      const auto [x, p] = power<N / 2>(z);
+      return {numbers::normalize(multiply(x, x)), p.template step<2>(x)};
+    } else {
+      const auto [x, p] = power<N - 1>(z);
+      auto result = p.scale(z);
+      const auto other = scale(x);
+      for (int i = 0; i < K; ++i) {
+        result.re[i] = numbers::normalize(result.re[i] + other.re[i]);
+        result.im[i] = numbers::normalize(result.im[i] + other.im[i]);
+      }
+      result.add_product(p, *this);
+      return {numbers::normalize(multiply(x, z)), result};
+    }
+  }
+
+  static std::complex<T> multiply(const std::complex<T> &a,
+                                  const std::complex<T> &b) {
+    return numbers::mul(a, b);
+  }
+
+  // Adds x.u^(i+1).P, starting from term j of P
+  void add_product(const tile_series &p, T xr, T xi, int i, int j) {
+    T *const r = re.data() + i + 1, *const m = im.data() + i + 1;
+    for (; j < K - 1 - i; ++j) {
+      r[j] = numbers::normalize(r[j] + (xr * p.re[j] - xi * p.im[j]));
+      m[j] = numbers::normalize(m[j] + (xr * p.im[j] + xi * p.re[j]));
+    }
+  }
+};
+
+struct orbit_tree_options {
+  // The largest size of the last terms, relative to the whole series
+  double tolerance = 0x1p-40;
+
+  // Tiles with at most this many pixels are split into pixels
+  int min_pixels = 32;
+
+  // Tiles with more pixels than this are always split before the pixels are
+  // calculated, to share the work between threads.
+  int max_pixels = 1024;
+
+  // 0 means to use all of the cores
+  int threads = 0;
+};
+
+struct orbit_tree_statistics {
+  long tiles = 0;            // Including those that were split
+  long tile_steps = 0;       // Iterations of a series
+  long tile_skips = 0;       // Steps from the bilinear_table
+  long tile_rebases = 0;     // How often a tile went back to the start of the
+                             // reference orbit
+  long interior_pixels = 0;  // Pixels in tiles that never escape
+  long pixels = 0;           // Pixels that needed to be calculated separately
+  long total_iterations = 0;  // The iterations of the pixels that escaped
+  long shared_iterations = 0; // How many of those were calculated by a tile
+
+  void operator+=(const orbit_tree_statistics &s) {
+    tiles += s.tiles;
+    tile_steps += s.tile_steps;
+    tile_skips += s.tile_skips;
+    tile_rebases += s.tile_rebases;
+    interior_pixels += s.interior_pixels;
+    pixels += s.pixels;
+    shared_iterations += s.shared_iterations;
+    total_iterations += s.total_iterations;
+  }
+};
+
+/*
+  Calculates an image using a tree of orbits.
+
+  C is the type of the orbit, which must be std::complex<double>. DeltaType can
+  have an extended exponent. K is the number of terms in each series.
+  ReferenceOrbit is a stored_bilinear_orbit.
+*/
+template <complex C, complex DeltaType, int K, typename ReferenceOrbit>
+class orbit_tree {
+  static_assert(std::same_as<C, std::complex<double>>);
+
+public:
+  using delta_real = typename DeltaType::value_type;
+  static constexpr int power = ReferenceOrbit::calculation::order;
+
+  // `plane` maps pixels to deltas. The reference orbit is at the pixel
+  // (ref_x, ref_y).
+  template <typename Real>
+  orbit_tree(const ReferenceOrbit &reference,
+             const fractals::plane<Real, delta_real> &plane, double ref_x,
+             double ref_y, int max_iterations,
+             const orbit_tree_options &options = {})
+      : reference{reference}, table{reference.get_bilinear_table()},
+        width{plane.pw}, height{plane.ph}, pixel_size{plane.dx}, ref_x{ref_x},
+        ref_y{ref_y}, max_iterations{max_iterations}, options{options} {
+    const double cos = numbers::number_cast<double>(plane.cos),
+                 sin = numbers::number_cast<double>(plane.sin);
+    column = {cos, sin};
+    row = numbers::number_cast<double>(plane.dy / plane.dx) *
+          std::complex<double>{-sin, cos};
+  }
+
+  // Calls fn(x, y, z, derivative) for each pixel that escapes, from several
+  // threads. `z` is the first value whose norm exceeds max_norm, and
+  // `derivative` is per pixel. Other pixels are inside the set, or reached the
+  // maximum number of iterations.
+  template <typename Fn>
+  orbit_tree_statistics calculate(double max_norm, const std::atomic<bool> &stop,
+                                  Fn fn) const {
+    if (width <= 0 || height <= 0)
+      return {};
+    int threads = options.threads;
+    if (threads <= 0)
+      threads = std::max(1u, std::thread::hardware_concurrency());
+    scheduler work(threads, make_root());
+    std::vector<orbit_tree_statistics> statistics(threads);
+    auto run = [&](int i) {
+      // Not shared, to avoid contention
+      orbit_tree_statistics s;
+      worker<Fn>{*this, max_norm, stop, fn, work, s}.run();
+      statistics[i] = s;
+    };
+    {
+      std::vector<std::jthread> pool;
+      for (int i = 1; i < threads; ++i)
+        pool.emplace_back(run, i);
+      run(0);
+    }
+    for (int i = 1; i < threads; ++i)
+      statistics[0] += statistics[i];
+    return statistics[0];
+  }
+
+private:
+  // The pixels [x0,x1) x [y0,y1)
+  struct rectangle {
+    int x0, y0, x1, y1;
+    int width() const { return x1 - x0; }
+    int height() const { return y1 - y0; }
+    long pixels() const { return long(width()) * height(); }
+    std::complex<double> center() const {
+      return {0.5 * (x0 + x1 - 1), 0.5 * (y0 + y1 - 1)};
+    }
+  };
+
+  // The state of a tile at one iteration
+  template <typename T> struct state {
+    int n, j; // The iteration, and the iteration of the reference orbit
+    std::complex<T> epsilon; // The center, relative to the reference orbit
+    tile_series<T, K> series;
+  };
+
+  struct tile {
+    rectangle area;
+    DeltaType delta; // The center, relative to the reference orbit
+    double radius;   // In pixels
+    state<delta_real> current;
+  };
+
+  static constexpr bool extended = !std::same_as<DeltaType, C>;
+
+  const ReferenceOrbit &reference;
+  const bilinear_table &table;
+  int width, height;
+  delta_real pixel_size;
+  double ref_x, ref_y;
+  std::complex<double> column, row; // The direction of the pixels
+  int max_iterations;
+  orbit_tree_options options;
+
+  // The distance of a point from the reference, given a distance in pixels
+  std::complex<double> direction(const std::complex<double> &pixels) const {
+    return pixels.real() * column + pixels.imag() * row;
+  }
+
+  DeltaType get_delta(const std::complex<double> &position) const {
+    auto d = direction(position - std::complex<double>{ref_x, ref_y});
+    return numbers::normalize(DeltaType{delta_real(d.real()) * pixel_size,
+                                        delta_real(d.imag()) * pixel_size});
+  }
+
+  // The distance from the center to the center of the furthest pixel
+  double get_radius(const rectangle &area) const {
+    // Not 0 for a single pixel
+    return std::hypot(std::max(0.5, 0.5 * (area.width() - 1)),
+                      std::max(0.5, 0.5 * (area.height() - 1)) * std::abs(row));
+  }
+
+  tile make_root() const {
+    tile root;
+    root.area = {0, 0, width, height};
+    root.delta = get_delta(root.area.center());
+    root.radius = get_radius(root.area);
+    root.current = {0, 0, {}, {}};
+    return root;
+  }
+
+  tile make_child(const tile &parent, const rectangle &area) const {
+    tile child;
+    child.area = area;
+    child.delta = get_delta(area.center());
+    child.radius = get_radius(area);
+    const auto shift =
+        direction(area.center() - parent.area.center()) / parent.radius;
+    child.current.n = parent.current.n;
+    child.current.j = parent.current.j;
+    // Theorem 2
+    child.current.epsilon = numbers::normalize(
+        parent.current.epsilon + parent.current.series.evaluate(shift).first);
+    child.current.series = parent.current.series.translate(
+        shift, child.radius / parent.radius);
+    return child;
+  }
+
+  // Tiles that are waiting to be calculated
+  class scheduler {
+  public:
+    scheduler(int threads, tile root) : busy{threads}, tiles{std::move(root)} {}
+
+    // Whether another thread has nothing to do
+    bool is_hungry() const { return hungry.load(std::memory_order_relaxed) > 0; }
+
+    void push(tile t) {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        tiles.push_back(std::move(t));
+        --hungry;
+      }
+      condition.notify_one();
+    }
+
+    // Waits for another tile. Returns false if everything has finished.
+    bool pop(tile &t) {
+      std::unique_lock<std::mutex> lock(mutex);
+      --busy;
+      ++hungry;
+      if (busy == 0 && tiles.empty())
+        condition.notify_all();
+      condition.wait(lock, [&] { return !tiles.empty() || busy == 0; });
+      if (tiles.empty())
+        return false;
+      t = std::move(tiles.back());
+      tiles.pop_back();
+      ++busy;
+      return true;
+    }
+
+  private:
+    std::mutex mutex;
+    std::condition_variable condition;
+    int busy;
+    std::vector<tile> tiles;
+
+    // The number of waiting threads, less the number of tiles for them. The
+    // first tile is taken without being pushed.
+    std::atomic<int> hungry = -1;
+  };
+
+  template <typename Fn> struct worker {
+    const orbit_tree &tree;
+    const double max_norm;
+    const std::atomic<bool> &stop;
+    const Fn &fn;
+    scheduler &work;
+    orbit_tree_statistics &statistics;
+    std::vector<tile> stack = {};
+
+    enum class result { split, pixels, interior, change_type };
+
+    void run() {
+      tile t;
+      while (work.pop(t)) {
+        stack.push_back(std::move(t));
+        while (!stack.empty()) {
+          if (stop) {
+            stack.clear();
+            break;
+          }
+          if (stack.size() > 1 && work.is_hungry()) {
+            // The first one is the largest
+            work.push(std::move(stack.front()));
+            stack.erase(stack.begin());
+          }
+          t = std::move(stack.back());
+          stack.pop_back();
+          calculate(t);
+        }
+      }
+    }
+
+    void calculate(tile &t) {
+      ++statistics.tiles;
+      const auto pixels = t.area.pixels();
+      switch (iterate(t)) {
+      case result::interior:
+        statistics.interior_pixels += pixels;
+        break;
+      case result::split:
+        if (pixels > tree.options.min_pixels) {
+          split(t);
+          break;
+        }
+        [[fallthrough]];
+      default:
+        if (pixels > tree.options.max_pixels)
+          split(t);
+        else
+          calculate_pixels(t);
+      }
+    }
+
+    void split(const tile &t) {
+      const auto &a = t.area;
+      const int mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1) / 2;
+      // Avoid thin tiles
+      const bool split_x = 2 * a.width() > a.height();
+      const bool split_y = 2 * a.height() > a.width();
+      auto push = [&](const rectangle &r) {
+        if (r.pixels() > 0)
+          stack.push_back(tree.make_child(t, r));
+      };
+      if (split_x && split_y) {
+        push({a.x0, a.y0, mx, my});
+        push({mx, a.y0, a.x1, my});
+        push({a.x0, my, mx, a.y1});
+        push({mx, my, a.x1, a.y1});
+      } else if (split_x) {
+        push({a.x0, a.y0, mx, a.y1});
+        push({mx, a.y0, a.x1, a.y1});
+      } else {
+        push({a.x0, a.y0, a.x1, my});
+        push({a.x0, my, a.x1, a.y1});
+      }
+    }
+
+    // Iterates a tile for as long as its series is accurate
+    result iterate(tile &t) {
+      const double delta_radius =
+          t.radius * numbers::number_cast<double>(tree.pixel_size);
+      interior_detector<power> detector(t.current.n, tree.max_iterations,
+                                        delta_radius);
+      if constexpr (extended) {
+        while (true) {
+          if (is_large(t.current.series.bound())) {
+            state<double> fast{t.current.n, t.current.j,
+                               numbers::number_cast<C>(t.current.epsilon),
+                               t.current.series.template cast<double>()};
+            auto r = iterate(t, fast, detector);
+            t.current = {fast.n, fast.j,
+                         numbers::normalize(
+                             numbers::number_cast<DeltaType>(fast.epsilon)),
+                         fast.series.template cast<delta_real>()};
+            if (r != result::change_type)
+              return r;
+          }
+          auto r = iterate(t, t.current, detector);
+          if (r != result::change_type)
+            return r;
+        }
+      } else
+        return iterate(t, t.current, detector);
+    }
+
+    // The range where a double can be used. The gap avoids switching back and
+    // forth.
+    static constexpr double min_large = 0x1p-800, min_double = 0x1p-850;
+
+    static bool is_large(const auto &bound) {
+      return numbers::number_cast<double>(bound) > min_large;
+    }
+
+    // `s` is always accurate when this returns
+    template <typename T>
+    result iterate(const tile &t, state<T> &s,
+                   interior_detector<power> &detector) {
+      constexpr bool slow = !std::same_as<T, double>;
+      using numbers::number_cast;
+
+      const std::complex<T> delta = number_cast<std::complex<T>>(t.delta);
+      const T radius =
+          number_cast<T>(delta_real(t.radius) * tree.pixel_size);
+      // These can underflow, but only if they are too small to matter
+      const C fast_delta = number_cast<C>(t.delta);
+      const double max_delta =
+          magnitude_bound(fast_delta) + number_cast<double>(radius);
+      const double max_z = std::sqrt(max_norm);
+      const T tolerance(tree.options.tolerance);
+      const auto &reference = tree.reference;
+      const int last = static_cast<int>(reference.size()) - 1;
+      const bool use_table = !tree.table.empty();
+
+      T bound = s.series.bound();
+
+      for (unsigned count = 1;; ++count) {
+        const C fast_epsilon = number_cast<C>(s.epsilon);
+        const C reference_z = reference[s.j];
+        const C z = reference_z + fast_epsilon;
+        const double fast_bound = number_cast<double>(bound);
+
+        // Some points could escape. None of them have escaped already.
+        if (magnitude_bound(z) + fast_bound >= max_z)
+          return result::pixels;
+
+        if (s.n >= detector.window_end() && !detector.next_window(s.n))
+          return result::interior;
+
+        if (const double norm = numbers::norm(z); detector.is_candidate(norm)) {
+          perturbation_orbit<C, C, ReferenceOrbit> center{
+              reference, fast_delta, s.n, s.j, fast_epsilon};
+          if (detector.is_interior(center, norm))
+            return result::interior;
+          // Parts of the tile could be outside
+          if (detector.found_cycle())
+            return result::split;
+        }
+
+        if (count % 1024 == 0 && stop)
+          return result::interior;
+
+        state<T> next;
+        const bilinear_step *step = nullptr;
+        int length = 1;
+        if (use_table)
+          step = tree.table.lookup(
+              s.j, magnitude_bound(fast_epsilon) + fast_bound, max_delta,
+              tree.max_iterations - s.n, length);
+        if (step) {
+          const auto A = number_cast<std::complex<T>>(step->A),
+                     B = number_cast<std::complex<T>>(step->B);
+          next.series = s.series.scale(A);
+          next.series.set(0, next.series[0] +
+                                 std::complex<T>{B.real() * radius,
+                                                 B.imag() * radius});
+          next.epsilon = numbers::normalize(numbers::mul(A, s.epsilon) +
+                                            numbers::mul(B, delta));
+          ++statistics.tile_skips;
+          detector.iterations_skipped(length - 1);
+        } else {
+          std::complex<T> precise_reference =
+              number_cast<std::complex<T>>(reference_z);
+          if constexpr (slow)
+            if (small_orbit_values::is_small(reference_z))
+              precise_reference =
+                  number_cast<std::complex<T>>(reference.small_value(s.j));
+          next.series = s.series.template step<power>(
+              numbers::normalize(precise_reference + s.epsilon));
+          next.series.set(0, next.series[0] + std::complex<T>{radius, T(0)});
+          next.epsilon =
+              numbers::normalize(ReferenceOrbit::calculation::step_epsilon(
+                  precise_reference, s.epsilon, delta));
+          length = 1;
+          ++statistics.tile_steps;
+        }
+        next.n = s.n + length;
+        next.j = s.j + length;
+
+        const T next_bound = next.series.bound();
+        // Also catches NaN
+        if (!(next.series.tail() <= tolerance * next_bound))
+          return result::split;
+
+        if constexpr (extended && !slow)
+          if (next_bound < min_double)
+            return result::change_type;
+
+        s = next;
+        bound = next_bound;
+        rebase(s, last);
+
+        if constexpr (slow)
+          if (is_large(bound))
+            return result::change_type;
+      }
+    }
+
+    // Goes back to the start of the reference orbit if the center is closer to
+    // 0. The series is relative to the center so doesn't change.
+    template <typename T> void rebase(state<T> &s, int last) {
+      using numbers::number_cast;
+      const C reference_z = tree.reference[s.j];
+      std::complex<T> z;
+      if (small_orbit_values::is_small(reference_z) && extended) {
+        if constexpr (extended)
+          z = numbers::normalize(
+              number_cast<std::complex<T>>(tree.reference.small_value(s.j)) +
+              s.epsilon);
+      } else
+        z = numbers::normalize(number_cast<std::complex<T>>(reference_z) +
+                               s.epsilon);
+      if (s.j == last || escaped(reference_z) || is_smaller(z, s.epsilon)) {
+        s.epsilon = z;
+        s.j = 0;
+        ++statistics.tile_rebases;
+      }
+    }
+
+    template <typename T>
+    static bool is_smaller(const std::complex<T> &a, const std::complex<T> &b) {
+      if constexpr (std::same_as<T, double>) {
+        const double norm = numbers::norm(b);
+        // The norms could underflow
+        if (norm < 1e-280)
+          return std::abs(a) < std::abs(b);
+        return numbers::norm(a) < norm;
+      } else
+        return numbers::norm(a) < numbers::norm(b);
+    }
+
+    void calculate_pixels(const tile &t) {
+      const auto &a = t.area;
+      for (int y = a.y0; y < a.y1 && !stop; ++y)
+        for (int x = a.x0; x < a.x1; ++x)
+          calculate_pixel(t, x, y);
+    }
+
+    void calculate_pixel(const tile &t, int x, int y) {
+      const std::complex<double> position{double(x), double(y)};
+      const auto u =
+          tree.direction(position - t.area.center()) / t.radius;
+      const auto [distance, slope] = t.current.series.evaluate(u);
+      const delta_real scale(1 / t.radius);
+      orbit_derivative<DeltaType> derivative(
+          tree.pixel_size,
+          numbers::normalize(
+              DeltaType{slope.real() * scale, slope.imag() * scale}));
+      perturbation_orbit<C, DeltaType, ReferenceOrbit> z{
+          tree.reference, tree.get_delta(position), t.current.n, t.current.j,
+          numbers::normalize(t.current.epsilon + distance)};
+      ++statistics.pixels;
+      if (iterate_until_escaped(z, tree.max_iterations, max_norm, &tree.table,
+                                nullptr, derivative)) {
+        statistics.shared_iterations += t.current.n;
+        statistics.total_iterations += z.iteration();
+        fn(x, y, z, *derivative);
+      }
+    }
+  };
+};
+
+/*
+  An older experiment: a tree of linear approximations that stores every
+  iteration of every branch, and always divides down to a fixed size. Only used by
+  the tests.
+*/
+
 
 template <complex DeltaType> DeltaType topleft(DeltaType radius) {
   return radius * -0.5;

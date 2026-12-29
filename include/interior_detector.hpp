@@ -19,6 +19,9 @@
 
   This doesn't trade accuracy for speed: if there's no proof, we carry on
   iterating as normal.
+
+  This also works for all of the points in a small disc around c, by finding a
+  disc that all of them map into itself.
 */
 
 #pragma once
@@ -35,8 +38,10 @@ template <int Power> class interior_detector {
 public:
   using value_type = std::complex<double>;
 
-  interior_detector(int iteration, int max_iterations)
-      : start{iteration}, max_iterations{max_iterations} {
+  // `delta_radius` is the radius of the disc of points to test
+  interior_detector(int iteration, int max_iterations, double delta_radius = 0)
+      : start{iteration}, max_iterations{max_iterations},
+        delta_radius{delta_radius} {
     start_window(iteration);
   }
 
@@ -59,11 +64,20 @@ public:
     return norm <= threshold && is_interior_slow(orbit, norm);
   }
 
+  // Whether is_interior() could return true for a value with this norm
+  bool is_candidate(double norm) const { return norm <= threshold; }
+
+  // Whether the center of the disc has an attracting cycle, even if we couldn't
+  // prove it for the entire disc.
+  bool found_cycle() const { return cycle; }
+
   // Call this if iterations were skipped, because they don't cost anything
   void iterations_skipped(int n) { skipped += n; }
 
 private:
   const int start, max_iterations;
+  const double delta_radius;
+  bool cycle = false;
 
   // Start again after this iteration, to forget about values from before the
   // orbit settled down. Each window is twice as long, so will eventually exceed
@@ -127,9 +141,15 @@ private:
     for (int i = 0; i < max_steps; ++i) {
       const value_type z0 = *orbit;
       value_type derivative = 1;
+      // How much *z changes with c
+      value_type drift = 0;
       auto z = orbit;
-      for (int n = 0; n < period; ++n, ++z)
-        derivative *= double(Power) * numbers::pow<Power - 1>(*z);
+      for (int n = 0; n < period; ++n, ++z) {
+        const value_type a = double(Power) * numbers::pow<Power - 1>(*z);
+        derivative *= a;
+        if (delta_radius > 0)
+          drift = a * drift + 1.0;
+      }
       iterations_checked += period;
 
       const value_type distance = *z - z0;
@@ -141,10 +161,12 @@ private:
         // Exclude anything that's too close to call
         if (!(d < 1 - 1e-6))
           return false;
+        cycle = true;
         iterations_checked += period;
         return maps_into_itself(
-            orbit, period, std::abs(distance),
-            std::max(4 * std::abs(distance) / (1 - d),
+            orbit, period, std::abs(distance), delta_radius,
+            std::max(4 * (std::abs(distance) + std::abs(drift) * delta_radius) /
+                         (1 - d),
                      precision * std::abs(z0)));
       }
 
@@ -158,11 +180,13 @@ private:
   }
 
   // Whether a disc around the current value maps into itself after one period.
-  // `distance` is how far its center moves.
+  // `distance` is how far its center moves. This applies to every c within
+  // `delta_radius`.
   template <typename Orbit>
   static bool maps_into_itself(Orbit z, int period, double distance,
-                               double radius) {
-    // If |e| <= r then |(z+e)^n - z^n| <= (|z|+r)^n - |z|^n
+                               double delta_radius, double radius) {
+    // If |e| <= r then |(z+e)^n - z^n| <= (|z|+r)^n - |z|^n, and moving c adds
+    // up to delta_radius.
     double r = radius;
     for (int i = 0; i < period; ++i, ++z) {
       const double a = std::abs(*z), b = a + r;
@@ -172,7 +196,7 @@ private:
         a_j *= a;
         sum = sum * b + a_j;
       }
-      r *= sum;
+      r = r * sum + delta_radius;
       if (!(r < 1))
         return false;
     }
