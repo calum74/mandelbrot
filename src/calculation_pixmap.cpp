@@ -1,8 +1,10 @@
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <mutex>
 
 namespace {
 // The slope is about 3 when the boundary of the set is a pixel away, but it's
@@ -76,6 +78,17 @@ void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
       copy.value.store(depth, std::memory_order_release);
     });
 
+  update_depths(depth);
+
+#if 1
+  if (stride > 1 && x > 0 && y > 0) {
+    maybe_fill_region(x - stride, y - stride, x, y);
+    interpolate_region_smooth(x - stride, y - stride, x, y);
+  }
+#endif
+}
+
+void fractals::calculation_pixmap::update_depths(double depth) {
   if (depth > 0) {
     // Technically this is a race condition
     // but we want to capture this here (and not in layer_complete())
@@ -86,13 +99,70 @@ void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
     if (depth > max_depth)
       max_depth = depth;
   }
+}
 
-#if 1
-  if (stride > 1 && x > 0 && y > 0) {
-    maybe_fill_region(x - stride, y - stride, x, y);
-    interpolate_region_smooth(x - stride, y - stride, x, y);
-  }
-#endif
+bool fractals::calculation_pixmap::calculate_tiles(int threads,
+                                                   std::atomic<bool> &stop) {
+  const int w = pixels.width(), h = pixels.height();
+
+  // Only calculate the first of each set of symmetrical pixels
+  std::vector<char> needed(pixels.size());
+  int known = 0;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      if (pixels(x, y).error == 0) {
+        ++known;
+        continue;
+      }
+      bool first = true;
+      if (symmetry)
+        symmetry->for_each_copy(x, y, [&](int x2, int y2, const auto &) {
+          if (needed[x2 + y2 * w])
+            first = false;
+        });
+      needed[x + y * w] = first;
+    }
+
+  std::mutex depths_mutex;
+  const bool supported = calculation.calculate_tiles(
+      needed, threads, stop, [&](std::span<const calculated_point> points) {
+        int copied = 0;
+        double min = 0, max = 0;
+        for (auto p : points) {
+          limit_slope(p.value);
+          const auto &v = p.value;
+          pixels(p.x, p.y) = {v.value, 0, v.dx, v.dy};
+          if (symmetry)
+            symmetry->for_each_copy(
+                p.x, p.y, [&](int x, int y, const auto &turn) {
+                  auto &copy = pixels(x, y);
+                  if (copy.error == 0)
+                    return;
+                  copy = {v.value, 0, turn.cos * v.dx - turn.sin * v.dy,
+                          turn.sin * v.dx + turn.cos * v.dy};
+                  ++copied;
+                });
+          if (v.value > 0) {
+            min = min == 0 ? v.value : std::min(min, v.value);
+            max = std::max(max, v.value);
+          }
+        }
+        {
+          std::lock_guard<std::mutex> lock(depths_mutex);
+          update_depths(min);
+          update_depths(max);
+        }
+        const int count = int(points.size()) + copied;
+        points_calculated += count;
+        points_copied += copied;
+        tile_complete(count);
+      });
+  if (!supported)
+    return false;
+  tile_complete(known);
+  if (!stop)
+    layer_complete2(1);
+  return true;
 }
 
 bool fractals::calculation_pixmap::maybe_fill_region(int x0, int y0, int x1,

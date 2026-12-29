@@ -1,4 +1,6 @@
-// Mandelbrot sets calculated using an orbit tree. See doc/orbit_tree.md.
+// Mandelbrot sets that always use an orbit tree, with adjustable parameters. This
+// is only for experiments and benchmarks: the usual calculation in mandelbrot.cpp
+// also has calculate_tiles(). See doc/orbit_tree.md.
 
 #include "orbit_tree.hpp"
 #include "generate_fractal.hpp"
@@ -12,9 +14,8 @@ namespace {
 fractals::orbit_tree_settings settings;
 
 /*
-  Unlike other calculations, this isn't pointwise: initialize() calculates the
-  entire image using all cores, and calculate() just looks up the result. Ignores
-  the grid shift.
+  initialize() calculates the entire image using all cores, and calculate() just
+  looks up the result. Ignores the grid shift.
 */
 template <numbers::complex LowPrecisionType, numbers::complex DeltaType,
           numbers::complex HighPrecisionType,
@@ -92,34 +93,16 @@ private:
       const reference_type &reference,
       const fractals::plane<HighPrecisionReal, DeltaReal> &plane,
       int max_iterations, std::atomic<bool> &stop) {
-    const double cos = numbers::number_cast<double>(plane.cos),
-                 sin = numbers::number_cast<double>(plane.sin);
-    const std::complex<double> column{cos, sin},
-        row = numbers::number_cast<double>(plane.dy / plane.dx) *
-              std::complex<double>{-sin, cos};
-
     const mandelbrot::orbit_tree<LowPrecisionType, DeltaType, Terms,
                                  reference_type>
-        tree(reference, plane, plane.pw / 2, plane.ph / 2, max_iterations,
-             settings.options);
-    // The same formulae as mandelbrot.cpp
+        tree(reference, plane, plane.pw / 2, plane.ph / 2, DeltaType{},
+             max_iterations, settings.options);
+    const std::vector<char> needed(values.size(), 1);
     statistics = tree.calculate(
-        1 << 16, stop,
-        [&](int x, int y, const auto &z, const auto &derivative) {
-          const double zn = std::log2(numbers::norm(*z));
-          const double log_z = 0.5 * zn * std::log(2.0);
-          const auto w =
-              numbers::number_cast<std::complex<double>>(derivative) / *z;
-          const double scale = -1.0 / (log_z * std::log(double(power)));
-          auto &result = values[std::size_t(y) * width + x];
-          result.value =
-              z.iteration() + 1 - std::log2(zn) / std::log2(double(power));
-          const float dx = float(scale * (w * column).real()),
-                      dy = float(scale * (w * row).real());
-          if (std::isfinite(dx) && std::isfinite(dy)) {
-            result.dx = dx;
-            result.dy = dy;
-          }
+        1 << 16, needed, stop,
+        [&](std::span<const fractals::calculated_point> points) {
+          for (auto &p : points)
+            values[std::size_t(p.y) * width + p.x] = p.value;
         });
     settings.statistics = statistics;
   }

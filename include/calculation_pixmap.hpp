@@ -19,6 +19,14 @@ public:
   std::atomic<std::uint64_t> points_copied;
   virtual void layer_complete2(int stride) = 0;
 
+  // Does the same as calculate(), but in tiles instead of in layers. Returns
+  // false if the fractal doesn't support this.
+  bool calculate_tiles(int threads, std::atomic<bool> &stop);
+
+  // Called after each tile, from several threads. `points` includes copies.
+  // Also called at the end with the number of points that were already known.
+  virtual void tile_complete(int points) {}
+
 protected:
   fractal_calculation &calculation;
   view_pixmap &pixels;
@@ -33,6 +41,7 @@ protected:
   std::optional<pixel_symmetry> symmetry;
   std::vector<copied_value> copies;
 
+  void update_depths(double depth);
   void calculate_point(int x, int y, int w) override;
   void interpolate_region(int cx, int cy, int x0, int y0, int x1, int y1);
   bool maybe_fill_region(int x0, int y0, int x1, int y1);

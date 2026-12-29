@@ -4,6 +4,7 @@
 #include "generate_fractal.hpp"
 #include "orbit.hpp"
 #include "orbit_manager.hpp"
+#include "orbit_tree.hpp"
 
 // Calculate the Mandelbrot set using perturbations, and bilinear approximation
 // to skip iterations. The algorithms are implemented in orbit.hpp and
@@ -116,6 +117,26 @@ public:
       }
     });
     return result;
+  }
+
+  // Uses an orbit tree
+  bool calculate_tiles(
+      std::span<const char> needed, int threads, const std::atomic<bool> &stop,
+      const std::function<void(std::span<const fractals::calculated_point>)>
+          &fn) const override {
+    // If initialize() was stopped, then there might not be a reference orbit
+    if (stop)
+      return true;
+    mandelbrot::orbit_tree_options options;
+    options.threads = threads;
+    orbits.with_reference([&](const auto &reference, const DeltaType &delta) {
+      const mandelbrot::orbit_tree<LowPrecisionType, DeltaType, 16,
+                                   std::decay_t<decltype(reference)>>
+          tree(reference, coords, ref_x - shift_x, ref_y - shift_y,
+               DeltaType{} - delta, max_iterations, options);
+      tree.calculate(1 << 16, needed, stop, fn);
+    });
+    return true;
   }
 
 private:

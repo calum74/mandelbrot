@@ -1,5 +1,5 @@
-// Fractals that use the orbit_tree. This is a prototype, so it isn't offered by
-// the applications.
+// Fractals that always use the orbit_tree, for experiments and benchmarks.
+// Applications should use fractal_calculation::calculate_tiles() instead.
 
 #pragma once
 #include "fractal.hpp"

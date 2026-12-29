@@ -311,10 +311,12 @@ double best_saving(const fractals::view_coords &c, int w, int h) {
   return 0.5 * count / (w * h);
 }
 
-void test_view() {
+void test_view(bool orbit_tree) {
+  std::cout << (orbit_tree ? "Using" : "Without") << " an orbit tree:\n";
   test_listener listener;
   fractals::view view;
   view.set_listener(&listener);
+  view.enable_orbit_tree(orbit_tree);
   view.set_fractal(mandelbrot_fractal, true, false);
   view.set_size(width, height);
 
@@ -607,7 +609,8 @@ int main() {
   test_limits();
   test_very_deep();
   test_very_deep_depths();
-  test_view();
+  test_view(false);
+  test_view(true);
   test_animation();
   test_drift();
   return 0;

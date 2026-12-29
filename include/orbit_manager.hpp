@@ -76,6 +76,13 @@ public:
     return {reference.orbit, delta - reference.delta};
   }
 
+  // Calls fn(orbit, delta), where `delta` is the position of the current
+  // reference orbit relative to the center. Threadsafe.
+  template <typename Fn> void with_reference(Fn fn) const {
+    const reference_orbit &reference = *current;
+    fn(reference.orbit, reference.delta);
+  }
+
 private:
   // The best reference orbit for the next view. This could be longer than
   // `current`.

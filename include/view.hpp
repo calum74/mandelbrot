@@ -38,6 +38,11 @@ public:
   // Takes effect on the next calculation.
   void enable_symmetry(bool enabled);
 
+  // Experimental: calculates tiles using an orbit tree, if the fractal supports
+  // this. The image then appears in tiles instead of getting gradually sharper.
+  // Takes effect on the next calculation.
+  void enable_orbit_tree(bool enabled);
+
   // How far the pixels are from their nominal position. This is less than a
   // pixel, and only changes when starting a calculation.
   pixel_symmetry::grid_shift get_grid_shift() const { return grid_shift; }
@@ -105,6 +110,7 @@ private:
   view_coords calculation_coords; // What we're currently calculating
 
   std::atomic<bool> symmetry_enabled = true;
+  std::atomic<bool> orbit_tree_enabled = false;
 
   // The last center of symmetry, which is often still the center after zooming.
   // Only used by the calculation, or when it's stopped.

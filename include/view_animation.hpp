@@ -39,7 +39,8 @@ public:
   void set_fast_mode();
 
   void set_threading(int);
-  void enable_symmetry(bool enabled); // See view::enable_symmetry()
+  void enable_symmetry(bool enabled);
+  void enable_orbit_tree(bool enabled); // See view::enable_symmetry()
   void set_fractal(const fractal &, bool, bool);
   int width() const;
   int height() const;

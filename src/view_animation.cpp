@@ -55,6 +55,10 @@ void fractals::view_animation::enable_symmetry(bool enabled) {
   view.enable_symmetry(enabled);
 }
 
+void fractals::view_animation::enable_orbit_tree(bool enabled) {
+  view.enable_orbit_tree(enabled);
+}
+
 void fractals::view_animation::animate_to_center(
     std::chrono::duration<double> duration, bool wait_for_completion) {
   view.animate_to_center(duration, wait_for_completion, 0.5);

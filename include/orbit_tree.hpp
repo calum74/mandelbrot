@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "fractal_calculation.hpp"
 #include "orbit.hpp"
 #include "plane.hpp"
 
@@ -30,6 +31,7 @@
 #include <complex>
 #include <condition_variable>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -253,16 +255,16 @@ public:
   using delta_real = typename DeltaType::value_type;
   static constexpr int power = ReferenceOrbit::calculation::order;
 
-  // `plane` maps pixels to deltas. The reference orbit is at the pixel
-  // (ref_x, ref_y).
+  // `plane` maps pixels to deltas. `offset` is the position of the pixel
+  // (ref_x, ref_y) relative to the reference orbit.
   template <typename Real>
   orbit_tree(const ReferenceOrbit &reference,
              const fractals::plane<Real, delta_real> &plane, double ref_x,
-             double ref_y, int max_iterations,
+             double ref_y, const DeltaType &offset, int max_iterations,
              const orbit_tree_options &options = {})
       : reference{reference}, table{reference.get_bilinear_table()},
         width{plane.pw}, height{plane.ph}, pixel_size{plane.dx}, ref_x{ref_x},
-        ref_y{ref_y}, max_iterations{max_iterations}, options{options} {
+        ref_y{ref_y}, offset{offset}, max_iterations{max_iterations}, options{options} {
     const double cos = numbers::number_cast<double>(plane.cos),
                  sin = numbers::number_cast<double>(plane.sin);
     column = {cos, sin};
@@ -270,24 +272,24 @@ public:
           std::complex<double>{-sin, cos};
   }
 
-  // Calls fn(x, y, z, derivative) for each pixel that escapes, from several
-  // threads. `z` is the first value whose norm exceeds max_norm, and
-  // `derivative` is per pixel. Other pixels are inside the set, or reached the
-  // maximum number of iterations.
+  // Calculates the depth and slope of each pixel. `needed` and `fn` are the same
+  // as fractal_calculation::calculate_tiles(). `max_norm` is the bailout value.
   template <typename Fn>
-  orbit_tree_statistics calculate(double max_norm, const std::atomic<bool> &stop,
-                                  Fn fn) const {
-    if (width <= 0 || height <= 0)
+  orbit_tree_statistics calculate(double max_norm, std::span<const char> needed,
+                                  const std::atomic<bool> &stop,
+                                  const Fn &fn) const {
+    const auto area = trim({0, 0, width, height}, needed);
+    if (area.pixels() == 0)
       return {};
     int threads = options.threads;
     if (threads <= 0)
       threads = std::max(1u, std::thread::hardware_concurrency());
-    scheduler work(threads, make_root());
+    scheduler work(threads, make_root(area));
     std::vector<orbit_tree_statistics> statistics(threads);
     auto run = [&](int i) {
       // Not shared, to avoid contention
       orbit_tree_statistics s;
-      worker<Fn>{*this, max_norm, stop, fn, work, s}.run();
+      worker<Fn>{*this, max_norm, needed, stop, fn, work, s}.run();
       statistics[i] = s;
     };
     {
@@ -334,6 +336,7 @@ private:
   int width, height;
   delta_real pixel_size;
   double ref_x, ref_y;
+  DeltaType offset;
   std::complex<double> column, row; // The direction of the pixels
   int max_iterations;
   orbit_tree_options options;
@@ -346,7 +349,8 @@ private:
   DeltaType get_delta(const std::complex<double> &position) const {
     auto d = direction(position - std::complex<double>{ref_x, ref_y});
     return numbers::normalize(DeltaType{delta_real(d.real()) * pixel_size,
-                                        delta_real(d.imag()) * pixel_size});
+                                        delta_real(d.imag()) * pixel_size} +
+                              offset);
   }
 
   // The distance from the center to the center of the furthest pixel
@@ -356,9 +360,52 @@ private:
                       std::max(0.5, 0.5 * (area.height() - 1)) * std::abs(row));
   }
 
-  tile make_root() const {
+  // Removes any edges that aren't needed. The result can be empty.
+  rectangle trim(rectangle r, std::span<const char> needed) const {
+    auto empty = [&](int x0, int y0, int x1, int y1) {
+      for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+          if (needed[std::size_t(y) * width + x])
+            return false;
+      return true;
+    };
+    while (r.y0 < r.y1 && empty(r.x0, r.y0, r.x1, r.y0 + 1))
+      ++r.y0;
+    while (r.y0 < r.y1 && empty(r.x0, r.y1 - 1, r.x1, r.y1))
+      --r.y1;
+    if (r.y0 == r.y1)
+      return {};
+    while (empty(r.x0, r.y0, r.x0 + 1, r.y1))
+      ++r.x0;
+    while (empty(r.x1 - 1, r.y0, r.x1, r.y1))
+      --r.x1;
+    return r;
+  }
+
+  // The depth and slope of a pixel. These are the same formulae as
+  // mandelbrot.cpp.
+  template <typename Orbit>
+  fractals::sloping_value get_value(const Orbit &z,
+                                    const DeltaType &derivative) const {
+    const double log2_norm = std::log2(numbers::norm(*z));
+    const double log_z = 0.5 * log2_norm * std::log(2.0);
+    fractals::sloping_value result{
+        z.iteration() + 1 - std::log2(log2_norm) / std::log2(double(power)), 0,
+        0};
+    const auto w = numbers::number_cast<C>(derivative) / *z;
+    const double scale = -1.0 / (log_z * std::log(double(power)));
+    const float dx = float(scale * (w * column).real()),
+                dy = float(scale * (w * row).real());
+    if (std::isfinite(dx) && std::isfinite(dy)) {
+      result.dx = dx;
+      result.dy = dy;
+    }
+    return result;
+  }
+
+  tile make_root(const rectangle &area) const {
     tile root;
-    root.area = {0, 0, width, height};
+    root.area = area;
     root.delta = get_delta(root.area.center());
     root.radius = get_radius(root.area);
     root.current = {0, 0, {}, {}};
@@ -429,11 +476,13 @@ private:
   template <typename Fn> struct worker {
     const orbit_tree &tree;
     const double max_norm;
+    const std::span<const char> needed;
     const std::atomic<bool> &stop;
     const Fn &fn;
     scheduler &work;
     orbit_tree_statistics &statistics;
     std::vector<tile> stack = {};
+    std::vector<fractals::calculated_point> points = {};
 
     enum class result { split, pixels, interior, change_type };
 
@@ -463,7 +512,12 @@ private:
       const auto pixels = t.area.pixels();
       switch (iterate(t)) {
       case result::interior:
+        if (stop)
+          return; // It could have been interrupted
         statistics.interior_pixels += pixels;
+        for_each_pixel(t, [&](int x, int y) {
+          points.push_back({x, y, {0, 0, 0}});
+        });
         break;
       case result::split:
         if (pixels > tree.options.min_pixels) {
@@ -475,7 +529,8 @@ private:
         if (pixels > tree.options.max_pixels)
           split(t);
         else
-          calculate_pixels(t);
+          for_each_pixel(t,
+                         [&](int x, int y) { calculate_pixel(t, x, y); });
       }
     }
 
@@ -486,8 +541,8 @@ private:
       const bool split_x = 2 * a.width() > a.height();
       const bool split_y = 2 * a.height() > a.width();
       auto push = [&](const rectangle &r) {
-        if (r.pixels() > 0)
-          stack.push_back(tree.make_child(t, r));
+        if (auto area = tree.trim(r, needed); area.pixels() > 0)
+          stack.push_back(tree.make_child(t, area));
       };
       if (split_x && split_y) {
         push({a.x0, a.y0, mx, my});
@@ -676,11 +731,17 @@ private:
         return numbers::norm(a) < numbers::norm(b);
     }
 
-    void calculate_pixels(const tile &t) {
+    // Calls fn for each pixel that is needed, and then reports the points
+    template <typename PixelFn>
+    void for_each_pixel(const tile &t, PixelFn pixel) {
       const auto &a = t.area;
+      points.clear();
       for (int y = a.y0; y < a.y1 && !stop; ++y)
         for (int x = a.x0; x < a.x1; ++x)
-          calculate_pixel(t, x, y);
+          if (needed[std::size_t(y) * tree.width + x])
+            pixel(x, y);
+      if (!points.empty())
+        fn(std::span<const fractals::calculated_point>(points));
     }
 
     void calculate_pixel(const tile &t, int x, int y) {
@@ -701,8 +762,9 @@ private:
                                 nullptr, derivative)) {
         statistics.shared_iterations += t.current.n;
         statistics.total_iterations += z.iteration();
-        fn(x, y, z, *derivative);
-      }
+        points.push_back({x, y, tree.get_value(z, *derivative)});
+      } else
+        points.push_back({x, y, {0, 0, 0}});
     }
   };
 };

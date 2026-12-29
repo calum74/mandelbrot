@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace std::literals::chrono_literals;
 
@@ -47,6 +48,26 @@ struct fractals::view::my_calculation_pixmap
   void layer_complete2(int stride) override {
     view.complete_layer(min_depth, max_depth, points_calculated, stride);
   }
+
+  // When to display the next tiles
+  using clock = std::chrono::steady_clock;
+  static constexpr clock::duration update_interval = 50ms;
+  std::atomic<clock::rep> next_update =
+      (clock::now() + update_interval).time_since_epoch().count();
+
+  void tile_complete(int points) override {
+    view.points_completed += points;
+    // Copying the image is slow, so don't do this for every tile
+    const auto now = clock::now().time_since_epoch();
+    auto next = next_update.load();
+    if (now.count() >= next && !view.stop_calculation &&
+        next_update.compare_exchange_strong(
+            next, std::numeric_limits<clock::rep>::max())) {
+      // Any stride except 1 means that this is incomplete
+      layer_complete2(2);
+      next_update = (clock::now() + update_interval).time_since_epoch().count();
+    }
+  }
 };
 
 void fractals::view::start_calculating() {
@@ -81,7 +102,9 @@ void fractals::view::start_calculating() {
     my_calculation_pixmap pm(*this, create_calculation());
     points_start_time =
         std::chrono::steady_clock::now().time_since_epoch().count();
-    pm.calculate(calculation_threads, stop_calculation);
+    if (!orbit_tree_enabled ||
+        !pm.calculate_tiles(calculation_threads, stop_calculation))
+      pm.calculate(calculation_threads, stop_calculation);
     calculating = false;
 
     metrics.fully_evaluated = calculation_completed;
@@ -346,6 +369,10 @@ void fractals::view::set_threading(int n) {
 
 void fractals::view::enable_symmetry(bool enabled) {
   symmetry_enabled = enabled;
+}
+
+void fractals::view::enable_orbit_tree(bool enabled) {
+  orbit_tree_enabled = enabled;
 }
 
 void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,

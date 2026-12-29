@@ -3,7 +3,9 @@
 #include "view_coords.hpp"
 
 #include <atomic>
+#include <functional>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace fractals {
@@ -14,6 +16,11 @@ struct sloping_value {
   double value = 0;
   float dx = std::numeric_limits<float>::quiet_NaN();
   float dy = std::numeric_limits<float>::quiet_NaN();
+};
+
+struct calculated_point {
+  int x, y;
+  sloping_value value;
 };
 
 /*
@@ -34,6 +41,17 @@ public:
   // As above, but also finds the slope if possible.
   virtual sloping_value calculate_slope(int x, int y) const {
     return {calculate(x, y)};
+  }
+
+  // Calculates an image one tile at a time, which can be faster than calculating
+  // each point. `needed` has one element per pixel, in rows, and is 0 for pixels
+  // that should be skipped. `fn` is called from several threads with the points
+  // of each tile, in any order. Does nothing if `stop` is already set. Returns false
+  // without calling `fn` if this isn't implemented.
+  virtual bool calculate_tiles(
+      std::span<const char> needed, int threads, const std::atomic<bool> &stop,
+      const std::function<void(std::span<const calculated_point>)> &fn) const {
+    return false;
   }
 
   // Gets the average number of iterations, for fractals where this makes sense.

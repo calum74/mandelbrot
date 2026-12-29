@@ -1,9 +1,12 @@
 // Tests for the orbit tree. The accuracy is measured by comparing it with the
 // usual calculation, which is tested by accuracy_tests.cpp.
 
+#include "animated_renderer.hpp"
 #include "bookmarks.hpp"
 #include "mandelbrot.hpp"
 #include "orbit_tree_fractal.hpp"
+#include "view_listener.hpp"
+#include "view_parameters.hpp"
 
 #undef NDEBUG
 #include <cassert>
@@ -81,6 +84,82 @@ bookmark view(const char *name, const char *re, const char *im,
   return {{"Name", name}, {"Re", re}, {"Im", im},
           {"Radius", radius}, {"Iterations", iterations}};
 }
+
+class test_listener : public fractals::view_listener {
+public:
+  std::atomic<int> started = 0, finished = 0;
+  void calculation_started(numbers::radius, int) override { ++started; }
+  void values_changed() override {}
+  void calculation_finished(const fractals::calculation_metrics &m) override {
+    if (m.fully_evaluated)
+      ++finished;
+  }
+  void animation_finished(const fractals::calculation_metrics &) override {}
+};
+
+// Tests the tree as it's used by the applications. See also symmetry_tests.cpp.
+void test_renderer(bookmark b) {
+  constexpr int w = 160, h = 120;
+  test_listener listener1, listener2;
+  fractals::AnimatedRenderer renderer1(listener1), renderer2(listener2);
+
+  // Does the same to both renderers, and compares the images
+  auto test = [&](const char *description, auto action) {
+    auto run = [&](auto &renderer, auto &listener) {
+      const int finished = listener.finished;
+      action(renderer);
+      auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      // An earlier calculation could finish while performing the action
+      while (renderer.get_progress().calculating ||
+             listener.finished == finished) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    };
+    run(renderer1, listener1);
+    run(renderer2, listener2);
+
+    int different = 0;
+    const auto &a = renderer1.view.values(), &b = renderer2.view.values();
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        assert(b(x, y).error == 0);
+        different += !(std::abs(a(x, y).value - b(x, y).value) <= 0.01);
+        assert(!std::isnan(b(x, y).dx) && !std::isnan(b(x, y).dy));
+      }
+    std::cout << description << ": " << different << " different\n";
+    // The usual calculation guesses some pixels between identical ones
+    assert(different < 0.02 * w * h);
+    auto progress = renderer2.get_progress();
+    assert(progress.points_completed == progress.points_total);
+  };
+
+  auto coords = get_coords(b);
+  for (auto *renderer : {&renderer1, &renderer2}) {
+    renderer->resize(w, h);
+    renderer->enable_symmetry(false);
+  }
+  renderer2.enable_orbit_tree(true);
+  // Wait for the calculations started by enable_symmetry() etc to be replaced
+  renderer1.view.set_coords(coords, false);
+  renderer2.view.set_coords(coords, false);
+
+  test("Initial", [&](auto &r) { r.calculate_async(); });
+  test("Scroll", [](auto &r) { r.scroll(13, -7); });
+  test("Zoom", [](auto &r) { r.zoom(0.5, 100, 30, false); });
+  test("Rotate", [](auto &r) { r.zoom_and_rotate(0.9, 0.3, 50, 50); });
+  // Interrupt some calculations
+  test("Interrupted", [](auto &r) {
+    for (int i = 0; i < 20; ++i) {
+      r.scroll(3, 1);
+      std::this_thread::sleep_for(std::chrono::microseconds(300 * i));
+    }
+    r.scroll(1, 1);
+    // Make sure that something finishes after this
+    r.set_coords(fractals::view_coords{r.view.get_coords()});
+  });
+}
 } // namespace
 
 int main() {
@@ -104,6 +183,9 @@ int main() {
                  view("Cubic", "0", "0", "1.5", "2000"), 100, 100) < 0.01);
   assert(compare(7, mandelbrot7_fractal,
                  view("Power 7", "0", "0", "1.5", "2000"), 100, 100) < 0.01);
+
+  test_renderer(mech);
+  test_renderer(view("Whole set", "-0.5", "0", "1.5", "2000"));
 
   // Stopping doesn't hang
   std::atomic<bool> stop = true;

@@ -310,6 +310,12 @@ void fractals::AnimatedRenderer::enable_symmetry(bool enabled) {
   view.set_coords(view_coords{view.get_coords()}, true);
 }
 
+void fractals::AnimatedRenderer::enable_orbit_tree(bool enabled) {
+  view.enable_orbit_tree(enabled);
+  // Copy the coordinates because this stops any animation
+  view.set_coords(view_coords{view.get_coords()}, true);
+}
+
 void fractals::AnimatedRenderer::set_threading(int n) { view.set_threading(n); }
 
 void fractals::AnimatedRenderer::get_depth_range(double &min,

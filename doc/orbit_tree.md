@@ -26,7 +26,7 @@ Please experiment and see if you can turn this into a competitive algorithm.
 
 
 
-Current status: working prototype, not yet used by the applications. See [below](#prototype-and-results).
+Current status: working, and available in `mandelbrot-qt` as an experimental option. See [below](#prototype-and-results).
 
 # Idea #1: The orbit-tree algorithm for rendering the Mandelbrot set
 
@@ -172,7 +172,7 @@ If may also be that a pixel is not escaped even at the leaf branch. In that case
 
 *Written by Claude (Claude Opus 5.6, Anthropic), 29th December 2026.*
 
-The orbit tree is competitive. At 500x500, it calculates the 105 bookmarks of `mandelbrot-qt` in 34s instead of 114s, with the same accuracy. It's in [orbit_tree.hpp](../include/orbit_tree.hpp), and [orbit_tree.cpp](../src/orbit_tree.cpp) turns it into a fractal.
+The orbit tree is competitive. At 500x500, it calculates the 105 bookmarks of `mandelbrot-qt` in 34s instead of 114s, with the same accuracy. It's in [orbit_tree.hpp](../include/orbit_tree.hpp). [orbit_tree.cpp](../src/orbit_tree.cpp) is a version with adjustable parameters, for these measurements.
 
 ## What is stored
 
@@ -268,10 +268,12 @@ The tree can't help when:
 - The time is spent on the reference orbit and its table, for example *Mandelbrot 5*, *Magnum Opus Ex* and other views with many iterations but few pixels to share them.
 - Neighbouring pixels have unrelated orbits for much of their length. In *Blackstar*, only 56% of the iterations could be shared.
 
-## What is needed to use it in the applications
+## Using it in the applications
 
-- It calculates an entire image at once, but the renderer asks for one point at a time in a progressive order. The prototype blocks in `initialize()` until it has finished. The renderer would need to accept tiles as they are completed.
-- It doesn't implement `set_grid_shift()` or `distance_between_matches()`, or reuse the reference orbit from the previous view.
-- It only has powers 2, 3, 6 and 7, but any others can be added to `orbit_tree_fractal()`.
+Call `AnimatedRenderer::enable_orbit_tree()`. In `mandelbrot-qt`, this is *Orbit tree (experimental)* in the *Rendering* menu. It's off by default.
+
+`fractal_calculation::calculate_tiles()` calculates an image in tiles, and is implemented for all of the Mandelbrot sets. Other fractals carry on calculating points. The tree uses the same reference orbit as the usual calculation, including when it's reused from the previous view. Pixels that are already known, or that can be copied using a symmetry, are skipped.
+
+The image appears in tiles, instead of getting gradually sharper. If a calculation is interrupted, for example when zooming continuously, then the parts that weren't reached stay blurred. The slowest parts of the image are often the last to appear.
 
 To repeat the measurements, run `bench_orbit_tree` with the path of `bookmarks.json`. It also accepts options such as `size=1000 terms=8 samples=300`. The tests are in [orbit_tree_tests.cpp](../test/orbit_tree_tests.cpp).
