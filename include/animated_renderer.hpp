@@ -93,6 +93,9 @@ public:
 
   // Whether to copy pixels in symmetrical views. Recalculates the image.
   void enable_symmetry(bool enabled);
+
+  // Whether to use bilinear approximation. Recalculates the image.
+  void enable_bilinear(bool enabled);
   void get_depth_range(double &min, double &max) const;
   bool fully_calculated() const;
   calculation_progress get_progress() const;

@@ -59,6 +59,9 @@ public:
     return norm <= threshold && is_interior_slow(orbit, norm);
   }
 
+  // Call this if iterations were skipped, because they don't cost anything
+  void iterations_skipped(int n) { skipped += n; }
+
 private:
   const int start, max_iterations;
 
@@ -78,6 +81,9 @@ private:
   // The number of iterations spent on looking for cycles
   long long iterations_checked = 0;
 
+  // The number of iterations that weren't calculated
+  long long skipped = 0;
+
   void start_window(int iteration) {
     constexpr int min_window = 32;
     end = iteration +
@@ -95,7 +101,8 @@ private:
         numbers::norm(z - smallest) <= max_difference * max_difference * norm) {
       const int period = orbit.iteration() - smallest_iteration;
       // Limit the time wasted on points that turn out to be outside
-      if (4 * (iterations_checked + 2LL * period) <= orbit.iteration() - start &&
+      if (4 * (iterations_checked + 2LL * period) <=
+              orbit.iteration() - start - skipped &&
           has_attracting_cycle(orbit, period))
         return true;
     }

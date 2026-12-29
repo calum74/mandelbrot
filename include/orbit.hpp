@@ -10,6 +10,7 @@
 */
 
 #pragma once
+#include "bilinear_table.hpp"
 #include "interior_detector.hpp"
 #include "mandelbrot_calculation.hpp"
 #include "mandelbrot_fwd.hpp"
@@ -294,24 +295,24 @@ public:
 
     epsilon = calculation::step_epsilon((*reference)[j], epsilon, delta);
     epsilon = numbers::normalize(epsilon);
-    j++;
-
-    assert(j >= 0 && j < reference->size());
-    auto z = **this;
-    if (j == (*reference).size() - 1 || escaped((*reference)[j]) ||
-        numbers::norm(z) < numbers::norm(number_cast<value_type>(epsilon))) {
-      // We have exceeded the bounds of the current orbit
-      // We need to reset the current orbit.
-      // Thanks to
-      // https://github.com/ImaginaFractal/Algorithms/blob/main/Perturbation.cpp
-      // https://philthompson.me/2022/Perturbation-Theory-and-the-Mandelbrot-set.html
-      epsilon = z;
-      j = 0;
-    }
-
     n++;
+    j++;
+    maybe_reset_reference();
     return *this;
   }
+
+  // Skips `length` iterations using a step from the current position
+  void skip(const bilinear_step &step, int length)
+    requires std::same_as<epsilon_type, std::complex<double>>
+  {
+    epsilon = numbers::mul(step.A, epsilon) + numbers::mul(step.B, delta);
+    n += length;
+    j += length;
+    maybe_reset_reference();
+  }
+
+  int reference_iteration() const { return j; }
+  const delta_type &get_delta() const { return delta; }
 
   // Moves to the position of `other`, which must be the same orbit using a
   // different delta type.
@@ -326,6 +327,21 @@ public:
 private:
   template <complex, complex, RandomAccessOrbit>
   friend class perturbation_orbit;
+
+  void maybe_reset_reference() {
+    assert(j >= 0 && j < reference->size());
+    auto z = **this;
+    if (j == (*reference).size() - 1 || escaped((*reference)[j]) ||
+        numbers::norm(z) < numbers::norm(number_cast<value_type>(epsilon))) {
+      // We have exceeded the bounds of the current orbit
+      // We need to reset the current orbit.
+      // Thanks to
+      // https://github.com/ImaginaFractal/Algorithms/blob/main/Perturbation.cpp
+      // https://philthompson.me/2022/Perturbation-Theory-and-the-Mandelbrot-set.html
+      epsilon = z;
+      j = 0;
+    }
+  }
 
   int n, j;
   delta_type delta;
@@ -349,12 +365,38 @@ make_perturbation_orbit(const ReferenceOrbit &ref, DeltaType delta) {
 
   If DeltaType has an extended exponent, then it's only needed while epsilon is
   tiny. Most iterations have a much larger epsilon, so are calculated using C.
+
+  `table` is optional, and is used to skip iterations. It must be for the
+  reference orbit of `z`. Adds the number of iterations that were skipped to
+  `skipped`.
 */
 template <complex C, complex DeltaType, RandomAccessOrbit ReferenceOrbit>
 bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
                            int max_iterations,
-                           typename C::value_type max_norm) {
+                           typename C::value_type max_norm,
+                           const bilinear_table *table = nullptr,
+                           long *skipped = nullptr) {
   using calculation = typename ReferenceOrbit::calculation;
+
+  if (table && table->empty())
+    table = nullptr;
+
+  // Advances by one or more iterations
+  [[maybe_unused]] auto advance = [&](auto &orbit, double delta,
+                                      auto &detector) {
+    int length;
+    if (table)
+      if (auto *step = table->lookup(
+              orbit.reference_iteration(), magnitude_bound(orbit.epsilon),
+              delta, max_iterations - orbit.iteration(), length)) {
+        orbit.skip(*step, length);
+        detector.iterations_skipped(length - 1);
+        if (skipped)
+          *skipped += length - 1;
+        return;
+      }
+    ++orbit;
+  };
 
   if constexpr (std::is_same_v<C, std::complex<double>> &&
                 !std::is_same_v<C, DeltaType>) {
@@ -376,6 +418,8 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
 
       if (is_large(z.epsilon.real()) || is_large(z.epsilon.imag())) {
         auto fast = z.template with_delta_type<C>();
+        // This can underflow, but only if it's too small to matter
+        const double delta = magnitude_bound(fast.get_delta());
         for (double norm; (norm = numbers::norm(*fast)) <= max_norm;) {
           if (fast.iteration() >= detector.window_end() &&
               !detector.next_window(fast.iteration()))
@@ -383,7 +427,7 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
           if (detector.is_interior(fast, norm))
             return false;
           auto previous = fast;
-          ++fast;
+          advance(fast, delta, detector);
           if (std::abs(fast.epsilon.real()) + std::abs(fast.epsilon.imag()) <
               min_epsilon) {
             // This could have underflowed, so repeat this step using DeltaType
@@ -404,13 +448,14 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
                                                     max_iterations);
     // Use a local copy so that it can be kept in registers
     auto local = z;
+    const double delta = magnitude_bound(local.get_delta());
     for (double norm; (norm = numbers::norm(*local)) <= max_norm;) {
       if (local.iteration() >= detector.window_end() &&
           !detector.next_window(local.iteration()))
         return false;
       if (detector.is_interior(local, norm))
         return false;
-      ++local;
+      advance(local, delta, detector);
     }
     z = local;
   } else {
@@ -512,6 +557,16 @@ public:
   }
 
   auto size() const { return entries.size(); }
+
+  // Allows iterations to be skipped by iterate_until_escaped(). Call this when
+  // the orbit is complete.
+  void create_bilinear_table() {
+    if constexpr (std::same_as<value_type, std::complex<double>>)
+      if (bilinear.empty())
+        bilinear = bilinear_table::create<calculation::order>(values);
+  }
+
+  const bilinear_table &get_bilinear_table() const { return bilinear; }
 
 private:
   // Finds the number of iterations it's safe to skip
@@ -631,6 +686,9 @@ private:
   // better for the cache.
   std::vector<value_type> values;
   std::vector<Entry> entries;
+
+  // Empty unless create_bilinear_table() was called
+  bilinear_table bilinear;
 
   void get_next() {
     values.push_back(number_cast<value_type>(*reference));

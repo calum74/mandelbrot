@@ -54,8 +54,10 @@ public:
     auto bounds = coords.bounds();
     orbits.new_view(
         delta, DeltaType{DeltaReal(0.5) * bounds.x, DeltaReal(0.5) * bounds.y},
-        NumOrbits, init, max_iterations, stop);
+        NumOrbits, init, max_iterations, stop, bilinear);
   }
+
+  void enable_bilinear(bool enabled) override { bilinear = enabled; }
 
   // Are the given coordinates valid. Use this to prevent zooming out too far
   // or to select a different implementation for different resolutions.
@@ -94,9 +96,12 @@ public:
                            true);
 
     points_calculated++;
-    skipped_iterations += z.iteration();
-    if (!mandelbrot::iterate_until_escaped(z, max_iterations,
-                                           SmallReal(1 << 16)))
+    long skipped = z.iteration();
+    const bool escaped = mandelbrot::iterate_until_escaped(
+        z, max_iterations, SmallReal(1 << 16),
+        bilinear ? &z.reference->get_bilinear_table() : nullptr, &skipped);
+    skipped_iterations += skipped;
+    if (!escaped)
       return 0;
 
     total_iterations += z.iteration();
@@ -160,6 +165,9 @@ private:
 
   // The maxumum number of iterations / bailout value.
   int max_iterations;
+
+  // See enable_bilinear()
+  bool bilinear = false;
 
   // A mapping from points in the image to points in the complex plane.
   fractals::plane<HighPrecisionReal, DeltaReal> coords;

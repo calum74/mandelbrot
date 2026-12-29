@@ -128,7 +128,7 @@ std::optional<TermType> eval_terms(const jump_terms<TermType> &terms,
                                    TermType e_nij, TermType d_ij) {
   auto x = terms.A * e_nij + terms.B * d_ij;
   auto y =
-      terms.A * e_nij * e_nij + terms.B * d_ij * d_ij + terms.C * e_nij * d_ij;
+      terms.A2 * e_nij * e_nij + terms.B2 * d_ij * d_ij + terms.C * e_nij * d_ij;
   auto e = std::numeric_limits<typename TermType::value_type>::epsilon();
 
   if (numbers::norm(y) > e * e* numbers::norm(x))

@@ -33,6 +33,10 @@ public:
   virtual void initialize(const view_coords &c, int x, int y,
                           std::atomic<bool> &stop) = 0;
 
+  // Whether to skip more iterations using bilinear approximation, for fractals
+  // that support it. Takes effect on the next call to `initialize()`.
+  virtual void enable_bilinear(bool enabled) {}
+
   // Moves all points by a fraction of a pixel, until the next call to
   // `initialize()`. Must not be called while calculating points.
   virtual void set_grid_shift(double x, double y) {}
@@ -62,6 +66,10 @@ public:
   // Called once for each generated fractal image.
   virtual std::shared_ptr<fractal_calculation>
   create(const view_coords &c, int x, int y, std::atomic<bool> &stop) const = 0;
+
+  // See fractal_calculation::enable_bilinear(). Takes effect on the next call to
+  // `create()`.
+  virtual void enable_bilinear(bool enabled) {}
 
   // Retrieve the initial coordinates for this fractal.
   virtual view_coords initial_coords() const = 0;

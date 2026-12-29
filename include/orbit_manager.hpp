@@ -45,10 +45,13 @@ private:
   // Calculates an orbit relative to the primary orbit.
   static std::shared_ptr<secondary_orbit>
   make_series(const primary_orbit_type &primary, DeltaType delta,
-              int max_iterations, std::atomic<bool> &stop) {
-    return std::make_shared<secondary_orbit>(
+              int max_iterations, bool bilinear, std::atomic<bool> &stop) {
+    auto series = std::make_shared<secondary_orbit>(
         delta, secondary_orbit_type{secondary_reference_type{primary, delta},
                                     max_iterations, stop});
+    if (bilinear && !stop)
+      series->orbit.create_bilinear_table();
+    return series;
   }
 
   // Seeds the orbit_manager completely from scratch.
@@ -65,7 +68,8 @@ private:
     if (stop)
       return nullptr;
 
-    auto series = make_series(*new_primary, DeltaType{}, max_iterations, stop);
+    auto series = make_series(*new_primary, DeltaType{}, max_iterations,
+                              bilinear, stop);
     if (stop)
       return nullptr;
 
@@ -76,12 +80,14 @@ private:
 
 public:
   // Starts the orbit manager by reusing the current reference orbit. This
-  // is fast. delta is the delta from the previous center. Not threadsafe
+  // is fast. delta is the delta from the previous center. `use_bilinear` is
+  // whether to create tables to skip more iterations. Not threadsafe
   void new_view(DeltaType delta, DeltaType maxDelta, int maxSecondaryOrbits,
                 const HighPrecisionReferenceOrbit &init, int max_iterations,
-                std::atomic<bool> &stop) {
+                std::atomic<bool> &stop, bool use_bilinear = false) {
 
     try_stop_orbits_thread();
+    bilinear = use_bilinear;
 
     // Determine whether the previous reference orbit is suitable as a temporary
     // reference orbit. Heuristically, the orbit
@@ -105,6 +111,10 @@ public:
       }
       delta = DeltaType{0};
     }
+
+    // In case this was off when the orbit was calculated
+    if (bilinear)
+      primary_series->orbit.create_bilinear_table();
 
     orbit_storage.clear();
     orbit_storage.push_back(primary_series);
@@ -169,7 +179,8 @@ private:
       if (stop)
         return;
 
-      auto series = make_series(*primary, DeltaType{}, max_iterations, stop);
+      auto series =
+          make_series(*primary, DeltaType{}, max_iterations, bilinear, stop);
       if (stop)
         return;
 
@@ -191,7 +202,8 @@ private:
     if (stop)
       return;
 
-    auto series = make_series(*primary, DeltaType{}, max_iterations * 2, stop);
+    auto series =
+        make_series(*primary, DeltaType{}, max_iterations * 2, bilinear, stop);
     if (!stop)
       primary_series = std::move(series);
   }
@@ -214,7 +226,8 @@ private:
           max_delta.imag() *
               number_cast<DeltaReal>(2.0 * (y + 0.5) / lookup_height - 1.0)};
 
-      auto series = make_series(primary, orbit_delta, max_iterations, stop);
+      auto series = make_series(primary, orbit_delta, max_iterations, bilinear,
+                                stop);
       if (stop)
         return;
       orbit_storage.push_back(series);
@@ -263,6 +276,9 @@ public:
 
 private:
   std::shared_ptr<secondary_orbit> primary_series;
+
+  // Only changes when orbits_thread isn't running
+  bool bilinear = false;
 
   // How orbits are indexed
   // Orbits are stored in a grid.
