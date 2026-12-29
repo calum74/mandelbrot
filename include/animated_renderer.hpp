@@ -94,7 +94,7 @@ public:
   // Whether to copy pixels in symmetrical views. Recalculates the image.
   void enable_symmetry(bool enabled);
 
-  // Experimental: whether to use an orbit tree, which is usually faster, but the
+  // Whether to use an orbit tree, which is usually faster, but the
   // image appears in tiles. Recalculates the image.
   void enable_orbit_tree(bool enabled);
   void get_depth_range(double &min, double &max) const;

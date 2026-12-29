@@ -128,7 +128,7 @@ In very deep views, the reference orbit can return so close to 0 that it's too s
 
 ### Sharing iterations between pixels
 
-The orbit tree calculates a Taylor series for each tile of the image, and combines this with BLA. It was 4 times faster than BLA alone on average, with the same accuracy, but the image appears in tiles, so it's an experimental option that's off by default. See [orbit_tree.md](orbit_tree.md#prototype-and-results).
+The orbit tree calculates a Taylor series for each tile of the image, and combines this with BLA. It was 4 times faster than BLA alone on average, with the same accuracy, but the image appears in tiles. It's the default in `mandelbrot-qt`. See [orbit_tree.md](orbit_tree.md#prototype-and-results).
 
 ## Other renderers
 

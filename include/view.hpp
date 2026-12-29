@@ -38,7 +38,7 @@ public:
   // Takes effect on the next calculation.
   void enable_symmetry(bool enabled);
 
-  // Experimental: calculates tiles using an orbit tree, if the fractal supports
+  // Whether to calculate tiles using an orbit tree, if the fractal supports
   // this. The image then appears in tiles instead of getting gradually sharper.
   // Takes effect on the next calculation.
   void enable_orbit_tree(bool enabled);

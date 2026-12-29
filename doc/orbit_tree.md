@@ -26,7 +26,7 @@ Please experiment and see if you can turn this into a competitive algorithm.
 
 
 
-Current status: working, and available in `mandelbrot-qt` as an experimental option. See [below](#prototype-and-results).
+Current status: working, and used by default in `mandelbrot-qt`. See [below](#prototype-and-results).
 
 # Idea #1: The orbit-tree algorithm for rendering the Mandelbrot set
 
@@ -270,10 +270,12 @@ The tree can't help when:
 
 ## Using it in the applications
 
-Call `AnimatedRenderer::enable_orbit_tree()`. In `mandelbrot-qt`, this is *Orbit tree (experimental)* in the *Rendering* menu. It's off by default.
+Call `AnimatedRenderer::enable_orbit_tree()`. In `mandelbrot-qt`, this is *Orbit tree* in the *Rendering* menu, and is on by default. It's off by default in the library.
 
 `fractal_calculation::calculate_tiles()` calculates an image in tiles, and is implemented for all of the Mandelbrot sets. Other fractals carry on calculating points. The tree uses the same reference orbit as the usual calculation, including when it's reused from the previous view. Pixels that are already known, or that can be copied using a symmetry, are skipped.
 
 The image appears in tiles, instead of getting gradually sharper. If a calculation is interrupted, for example when zooming continuously, then the parts that weren't reached stay blurred. The slowest parts of the image are often the last to appear.
+
+*Use symmetry* is off by default in `mandelbrot-qt`, because finding a symmetry often takes longer than the tree needs to calculate the whole image. In a spot check of 35 bookmarks at 1100x760 with 10 threads, the tree took 19.2s without symmetry and 28.9s with it. It was over 10% slower in 12 views (*Magnum Opus Ex* took 3.6s instead of 1.4s), and over 10% faster in 7 (*Wireframe* took 1.1s instead of 2.1s).
 
 To repeat the measurements, run `bench_orbit_tree` with the path of `bookmarks.json`. It also accepts options such as `size=1000 terms=8 samples=300`. The tests are in [orbit_tree_tests.cpp](../test/orbit_tree_tests.cpp).
