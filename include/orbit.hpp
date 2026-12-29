@@ -530,7 +530,7 @@ private:
     if (skipped > max)
       skipped = max;
     if (skipped >= this->entries.size())
-      skipped = this->entries.size() - 1;
+      skipped = static_cast<int>(this->entries.size()) - 1;
 
     auto e = this->epsilon(skipped, delta, nd);
     if (e && !escaped((*this)[skipped])) {
@@ -660,7 +660,7 @@ public:
                                      int &iterations_skipped,
                                      bool allow_skip) const {
 
-    auto s = allow_skip ? find_iterations_to_skip(delta, entries.size(),
+    auto s = allow_skip ? find_iterations_to_skip(delta, static_cast<int>(entries.size()),
                                                   iterations_skipped)
                         : epsilon_type{};
     if (!allow_skip)

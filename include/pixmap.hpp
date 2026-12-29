@@ -19,7 +19,7 @@ public:
   T &operator[](size_type x) { return pixels[x]; }
   const T &operator[](size_type x) const { return pixels[x]; }
 
-  size_type size() const { return pixels.size(); }
+  size_type size() const { return static_cast<size_type>(pixels.size()); }
 
   size_type width() const { return w; }
 

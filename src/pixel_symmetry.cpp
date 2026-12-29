@@ -71,8 +71,8 @@ std::optional<fractals::pixel_symmetry> fractals::pixel_symmetry::find(
 
   double x2 = 2 * (center_x - (shift ? shift->x : 0));
   double y2 = 2 * (center_y - (shift ? shift->y : 0));
-  result.center_x2 = std::lround(x2);
-  result.center_y2 = std::lround(y2);
+  result.center_x2 = static_cast<int>(std::lround(x2));
+  result.center_y2 = static_cast<int>(std::lround(y2));
   if (quarter_turns && (result.center_x2 + result.center_y2) % 2 != 0) {
     // Move whichever coordinate is closer to the next position
     double ex = x2 - result.center_x2, ey = y2 - result.center_y2;

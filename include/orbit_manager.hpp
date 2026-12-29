@@ -92,7 +92,7 @@ public:
     if (!primary_series ||
         numbers::norm(primary_series->delta - delta) >
             numbers::norm(maxDelta) ||
-        (!escaped(primary_series->orbit[primary_series->orbit.size() - 1]) &&
+        (!escaped(primary_series->orbit[static_cast<int>(primary_series->orbit.size()) - 1]) &&
          primary_series->orbit.size() < max_iterations)) {
       // Unfortunately, recycling the primary orbit isn't always feasible
       // std::cout << "Info: synchronously recalculating primary orbit\n";
@@ -184,7 +184,7 @@ private:
     // 3) If the primary orbit hasn't escaped, make it extra long (*2) so that we
     // can recycle it in the next view, even if that has more iterations. The
     // current view doesn't need this, so do it last.
-    if (stop || escaped((*primary)[primary->size() - 1]))
+    if (stop || escaped((*primary)[static_cast<int>(primary->size()) - 1]))
       return;
 
     primary->extend(max_iterations * 2, stop);
