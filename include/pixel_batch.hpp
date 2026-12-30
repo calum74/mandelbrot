@@ -74,7 +74,7 @@ template <int N, bool Extended> struct pixel_lanes {
 };
 
 /*
-  ReferenceOrbit is a stored_bilinear_orbit. If `Extended`, then epsilon could
+  ReferenceOrbit is a bilinear_orbit_values. If `Extended`, then epsilon could
   become too small for a double.
 */
 template <typename ReferenceOrbit, bool Extended>

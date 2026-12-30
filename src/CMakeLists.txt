@@ -13,7 +13,6 @@ add_library(mandelbrot
     gradient_stack.cpp
     mandelbrot.cpp
     mandeldrop.cpp
-    orbit_tree.cpp
     pixel_batch.cpp
     pixel_symmetry.cpp
     radius.cpp
@@ -24,6 +23,9 @@ add_library(mandelbrot
     shader.cpp
     shader_impl.cpp
     shallow_clone.cpp
+    shallow_clone_2_3.cpp
+    shallow_clone_4_5.cpp
+    shallow_clone_6_7.cpp
     view.cpp
     view_animation.cpp
     view_coords.cpp

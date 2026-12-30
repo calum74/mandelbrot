@@ -18,21 +18,27 @@ auto select_precision(int required, Fn &&fn) {
 /*
   Calls fn.operator()<Power, Precision>(), where Precision is the lowest number
   of bits that can represent points in the view.
+*/
+template <int Power, typename Fn>
+auto select_precision(const view_coords &coords, Fn &&fn)
+    -> decltype(fn.template operator()<Power, 128>()) {
+  if (coords.r <= 0)
+    return {};
+
+  int required = 64 - coords.radius().ln_r() / std::log(2.0);
+  return detail::select_precision<Power, 128, 256, 640, 1024, 2048, 4096, 8192,
+                                  16384, view_coords::precision>(required, fn);
+}
+
+/*
+  The same, but selects the power at runtime.
 
   Returns a default value if the power isn't supported.
 */
 template <typename Fn>
 auto select_precision(const view_coords &coords, int power, Fn &&fn)
     -> decltype(fn.template operator()<2, 128>()) {
-  if (coords.r <= 0)
-    return {};
-
-  int required = 64 - coords.radius().ln_r() / std::log(2.0);
-  auto select = [&]<int N>() {
-    return detail::select_precision<N, 128, 256, 640, 1024, 2048, 4096, 8192,
-                                    16384, view_coords::precision>(required,
-                                                                   fn);
-  };
+  auto select = [&]<int N>() { return select_precision<N>(coords, fn); };
 
   switch (power) {
   case 2:

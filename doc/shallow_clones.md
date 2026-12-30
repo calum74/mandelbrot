@@ -4,7 +4,7 @@ Claude (Claude Opus 5.6, Anthropic), 28th December 2026
 
 Given a view of the Mandelbrot set, is there a *similar but shallower* view, whose orbits are one iteration shorter? Such a view would be scaled and rotated, but would otherwise look the same.
 
-The answer is *yes, approximately, and often*. This article explains why these "shallow clones" exist, how to find them, and how to calculate the scale and rotation that superimpose a clone onto the original. The method is implemented in [shallow_clone.cpp](../src/shallow_clone.cpp).
+The answer is *yes, approximately, and often*. This article explains why these "shallow clones" exist, how to find them, and how to calculate the scale and rotation that superimpose a clone onto the original. The method is implemented in [shallow_clone_impl.hpp](../src/shallow_clone_impl.hpp).
 
 ![Three similar images of the Mandelbrot set](shallow_clones.jpg)
 

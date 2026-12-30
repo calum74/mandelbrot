@@ -7,6 +7,7 @@
 #include "mandelbrot.hpp"
 #include "orbit_tree_fractal.hpp"
 
+#include <functional>
 #include <optional>
 #include <type_traits>
 
@@ -93,16 +94,17 @@ private:
       const fractals::plane<HighPrecisionReal, DeltaReal> &plane,
       int max_iterations, std::atomic<bool> &stop) {
     const mandelbrot::orbit_tree<LowPrecisionType, DeltaType, Terms,
-                                 reference_type>
+                                 typename reference_type::values_type>
         tree(reference, plane, plane.pw / 2, plane.ph / 2, DeltaType{},
              max_iterations, settings.options);
     const std::vector<char> needed(values.size(), 1);
-    statistics = tree.calculate(
-        1 << 16, needed, stop,
+    // Not a lambda, because calculate() would be compiled for each precision
+    const std::function<void(std::span<const fractals::calculated_point>)> fn =
         [&](std::span<const fractals::calculated_point> points) {
           for (auto &p : points)
             values[std::size_t(p.y) * width + p.x] = p.value;
-        });
+        };
+    statistics = tree.calculate(1 << 16, needed, stop, fn);
     settings.statistics = statistics;
   }
 };

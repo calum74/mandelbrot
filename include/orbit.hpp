@@ -181,7 +181,57 @@ private:
   std::vector<std::pair<int, value_type>> values;
 };
 
-template <complex C, IteratedOrbit Ref> class stored_orbit {
+/*
+  The low-precision values of a stored_orbit.
+
+  This doesn't depend on the type of the high-precision orbit, so algorithms that
+  only read the values should use this type. Otherwise, they are compiled again
+  for each precision, which is very slow.
+*/
+template <complex C, Calculation Calc> class stored_orbit_values {
+public:
+  using value_type = C;
+  using calculation = Calc;
+
+  value_type operator[](int n) const {
+    assert(n >= 0 && n < values.size());
+    return values.at(n);
+  }
+
+  // Only for values where small_orbit_values::is_small()
+  const auto &small_value(int n) const { return small_values[n]; }
+
+  auto size() const { return values.size(); }
+
+  // The same as operator[], for loops that need to be fast
+  const value_type *data() const { return values.data(); }
+
+protected:
+  std::vector<value_type> values;
+  small_orbit_values small_values;
+};
+
+// The values of a stored_bilinear_orbit
+template <complex C, Calculation Calc>
+class bilinear_orbit_values : public stored_orbit_values<C, Calc> {
+public:
+  const bilinear_table &get_bilinear_table() const { return table; }
+
+protected:
+  bilinear_table table;
+
+  void create_table(const std::atomic<bool> &stop) {
+    if (!stop)
+      table = bilinear_table::create<Calc::order>(this->values);
+  }
+};
+
+template <complex C, IteratedOrbit Ref,
+          typename Values = stored_orbit_values<C, typename Ref::calculation>>
+class stored_orbit : public Values {
+  using Values::small_values;
+  using Values::values;
+
 public:
   // Store up to max_iterations or until orbit has escaped
   // Note that `orbit` is a value type so is reset to the beginning
@@ -198,30 +248,9 @@ public:
       push_next();
   }
 
-  using value_type = C;
-  using calculation = typename Ref::calculation;
-
-  value_type operator[](int n) const {
-    assert(n >= 0 && n < values.size());
-    return values.at(n);
-  }
-
-  // Only for values where small_orbit_values::is_small()
-  const auto &small_value(int n) const { return small_values[n]; }
-
-  auto size() const { return values.size(); }
-
-  // The same as operator[], for loops that need to be fast
-  const value_type *data() const { return values.data(); }
-
-protected:
-  const std::vector<value_type> &get_values() const { return values; }
-
 private:
   // The next value to be stored
   Ref orbit;
-  std::vector<value_type> values;
-  small_orbit_values small_values;
 
   void push_next() {
     values.push_back(number_cast<C>(*orbit));
@@ -244,30 +273,26 @@ stored_orbit<C, Ref> make_stored_orbit(const Ref &r, int max_iterations,
   relative to it. See bilinear_table.hpp.
 */
 template <complex C, IteratedOrbit Ref>
-class stored_bilinear_orbit : public stored_orbit<C, Ref> {
-  using base = stored_orbit<C, Ref>;
+class stored_bilinear_orbit
+    : public stored_orbit<
+          C, Ref, bilinear_orbit_values<C, typename Ref::calculation>> {
+public:
+  // Everything except for the high-precision orbit
+  using values_type = bilinear_orbit_values<C, typename Ref::calculation>;
+
+private:
+  using base = stored_orbit<C, Ref, values_type>;
 
 public:
   stored_bilinear_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop)
       : base(std::move(orbit), max_iterations, stop) {
-    create_table(stop);
+    this->create_table(stop);
   }
 
   // Not threadsafe
   void extend(int max_iterations, std::atomic<bool> &stop) {
     base::extend(max_iterations, stop);
-    create_table(stop);
-  }
-
-  const bilinear_table &get_bilinear_table() const { return table; }
-
-private:
-  bilinear_table table;
-
-  void create_table(const std::atomic<bool> &stop) {
-    if (!stop)
-      table = bilinear_table::create<base::calculation::order>(
-          this->get_values());
+    this->create_table(stop);
   }
 };
 

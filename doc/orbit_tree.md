@@ -172,7 +172,7 @@ If may also be that a pixel is not escaped even at the leaf branch. In that case
 
 *Written by Claude (Claude Opus 5.6, Anthropic), 29th December 2026.*
 
-The orbit tree is competitive. At 500x500, it calculates the 105 bookmarks of `mandelbrot-qt` in 34s instead of 114s, with the same accuracy. It's in [orbit_tree.hpp](../include/orbit_tree.hpp). [orbit_tree.cpp](../src/orbit_tree.cpp) is a version with adjustable parameters, for these measurements.
+The orbit tree is competitive. At 500x500, it calculates the 105 bookmarks of `mandelbrot-qt` in 34s instead of 114s, with the same accuracy. It's in [orbit_tree.hpp](../include/orbit_tree.hpp). [orbit_tree_fractal.cpp](../test/orbit_tree_fractal.cpp) is a version with adjustable parameters, for these measurements.
 
 ## What is stored
 

@@ -2,6 +2,7 @@ include_directories(../include)
 link_libraries(mandelbrot)
 
 add_library(extra_fractals circle.cpp)
+add_library(orbit_tree_fractal OBJECT orbit_tree_fractal.cpp)
 
 add_executable(tests tests.cpp)
 add_executable(arithmetic arithmetic_tests.cpp)
@@ -26,6 +27,9 @@ add_executable(deep_tests deep_tests.cpp)
 add_executable(orbit_tree_tests orbit_tree_tests.cpp)
 add_executable(bench_bookmarks bench_bookmarks.cpp)
 add_executable(bench_orbit_tree bench_orbit_tree.cpp)
+
+target_sources(orbit_tree_tests PRIVATE $<TARGET_OBJECTS:orbit_tree_fractal>)
+target_sources(bench_orbit_tree PRIVATE $<TARGET_OBJECTS:orbit_tree_fractal>)
 
 add_test(unittests tests)
 add_test(arithmetic arithmetic)

@@ -250,7 +250,7 @@ struct orbit_tree_statistics {
 
   C is the type of the orbit, which must be std::complex<double>. DeltaType can
   have an extended exponent. K is the number of terms in each series.
-  ReferenceOrbit is a stored_bilinear_orbit.
+  ReferenceOrbit is a bilinear_orbit_values.
 */
 template <complex C, complex DeltaType, int K, typename ReferenceOrbit>
 class orbit_tree {

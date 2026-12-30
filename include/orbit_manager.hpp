@@ -30,7 +30,9 @@ class orbit_manager {
   using reference_ptr = std::shared_ptr<reference_orbit>;
 
 public:
-  using relative_orbit = perturbation_orbit<OrbitType, DeltaType, stored_type>;
+  // These don't depend on the type of the high-precision orbit
+  using orbit_values = typename stored_type::values_type;
+  using relative_orbit = perturbation_orbit<OrbitType, DeltaType, orbit_values>;
 
   // Changes the view, reusing the current reference orbit if possible, which is
   // fast. `delta` is the distance from the previous center, `max_delta` is the
@@ -80,7 +82,8 @@ public:
   // reference orbit relative to the center. Threadsafe.
   template <typename Fn> void with_reference(Fn fn) const {
     const reference_orbit &reference = *current;
-    fn(reference.orbit, reference.delta);
+    const orbit_values &values = reference.orbit;
+    fn(values, reference.delta);
   }
 
 private:
