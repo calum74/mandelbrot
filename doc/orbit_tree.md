@@ -1,30 +1,4 @@
-*This is a work in progress.*
-
-Claude,
-
-I would like you to prototype an idea for Mandelbrot set calculation, based on the Taylor series expansion for $\delta_i$.
-
-The algorithm is as follows:
-
-1. Start computing the terms $A_i$, $B_i$, $C_i$, $D_i$ etc for the approximation of $\delta_i$, for the central orbit of an image. Keep track of the "radius of convergence", and keep iterating this sequence until the radius of convergence shrinks to below the size of the image.
-
-2. Split into four (or two, possibly). Create 4 orbits, and 4 sequences of Taylor terms approximating the deltas from the central orbit of each of the quadrants in the original image. Calculate how to translate each orbit from the central orbit and write down the equations to do so. The original series can now be discarded?
-
-3. Carry on iterating these child orbits, until any one of these orbits diverges, i.e. the radius of convergence of the Taylor series is smaller than the tile it needs to cover. Split these orbits.
-
-4. At the end of the process, we have orbits whose radius of convergence covers the entire image.
-
-5. For each point in the image, look up its orbit, and use that to locate the escape iteration.
-
-Implement this algorithm in orbit_tree.h/cpp, and measure its accuracy and performance.
-
-I am curious whether we need to store the orbits at all, or whether we can just iterate all orbits in lock step one iteration at a time without storing anything.
-
-Please experiment and see if you can turn this into a competitive algorithm.
-
-
-
-
+*This document is a work in progress.*
 
 Current status: working, and used by default in `mandelbrot-qt`. See [below](#prototype-and-results).
 
@@ -34,16 +8,16 @@ Original work by Calum Grant, January 2025
 
 ## Overview
 
-*Orbit-tree* is a novel algorithm for rendering the Mandelbrot set, that builds upon perturbation theory and Taylor series expansion. Recall that we can calculate terms for $\epsilon_i = A_i\delta + B_i\delta^2+C_i\delta^3 + ...$ that allow us to approximate the distance of any orbit in the Mandelbrot set at a distance $\delta$ from a *reference orbit*. This provides a significant speedup since it avoids iterating each point.
+*Orbit-tree* is an experimental algorithm for rendering the Mandelbrot set, that builds upon perturbation theory and Taylor series expansion. Recall that we can calculate terms for $\epsilon_i = A_i\delta + B_i\delta^2+C_i\delta^3 + ...$ that allow us to approximate the distance of any orbit in the Mandelbrot set at a distance $\delta$ from a *reference orbit*. This provides a significant speedup since it avoids iterating each point.
 
 The main problem with the Taylor series expansion is that if the reference orbit is too far away from the point being calculated, then the terms of the Taylor series diverge. This is particularly a problem for very complex images that have a very large range of iterations.
 
-The orbit-tree algorithm makes it efficient to create reference orbits arbitarily close to any point in the image, which means that the Taylor series is always optimal. 
+The orbit-splitting algorithm makes it efficient to create reference orbits arbitarily close to any point in the image, which means that the Taylor series is always optimal. 
 
 The innovation is that we can branch a reference orbit as soon as it loses precision for its region. This creates 4 sub-orbits of higher precision, and we carry on branching reference orbits until we reach a minimum size.
 The contribution is that we can branch not just the relative orbit, but also the terms in the Taylor series, in O(1) time without needing to recompute the entire series.
 
-Once constructed, the orbit-tree ensures that all Taylor series are valid for all points in the region.
+Once constructed, the orbit-splitting ensures that all Taylor series are valid for all points in the region.
 
 ## Mathematical foundations
 

@@ -26,9 +26,14 @@ An introduction to perturbation, with pseudocode for rebasing, and numbers with 
 
 **Used:** cited by `perturbation_orbit` in [orbit.hpp](../include/orbit.hpp). [high_exponent_real.hpp](../include/numbers/high_exponent_real.hpp) is a similar number type.
 
+### K I Martin's original work on Taylor series
+
+[http://www.science.eclipse.co.uk/sft_maths.pdf]
+
 ### Wikipedia, "Plotting algorithms for the Mandelbrot set"
 
 [en.wikipedia.org](https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set)
+
 
 Covers most of the basic algorithms, including smooth colouring, distance estimates, border tracing, perturbation, and K. I. Martin's series approximation.
 
@@ -129,6 +134,30 @@ In very deep views, the reference orbit can return so close to 0 that it's too s
 ### Sharing iterations between pixels
 
 The orbit tree calculates a Taylor series for each tile of the image, and combines this with BLA. It was 4 times faster than BLA alone on average, with the same accuracy, but the image appears in tiles. It's the default in `mandelbrot-qt`. See [orbit_tree.md](orbit_tree.md#prototype-and-results).
+
+### Hastings Greer, "Rendering the Mandelbrot Set"
+
+[hgreer.com](https://www.hgreer.com/Mandelbrot/index.html), with source code in [mandeljs](https://github.com/HastingsGreer/mandeljs) (MIT) and [julia_mandelbrot](https://github.com/HastingsGreer/julia_mandelbrot) (no licence). *Found on 30th December 2026, after the orbit tree was implemented.*
+
+The article describes the main idea of the orbit tree: approximate a square using a series, and when that becomes inaccurate, split it into four and translate the series to the center of each part. The code gets this far:
+
+- **`julia_mandelbrot` implements splitting, but only at `double` precision.** This is in `series_notebook.jl` (June 2021) and `series_jan2020.jl` (added in January 2022). They iterate the value of the orbit itself, with 3 more terms, and split all the way down to single pixels. There is no reference orbit, so they can't zoom deeper than a `double` allows.
+- **Splitting with perturbation was started but not finished.** The article derives the equations for iterating a tile relative to a reference orbit. In `series_2_notebook.jl` (June 2021), the new function uses an undefined variable, and is still called with the old arguments, so it can't run.
+- **`mandeljs` doesn't split.** It's a deep zoom viewer using WebGL (2022 to 2025). It calculates one series for the whole image, on the CPU, which gives every pixel the same starting iteration. The shader then iterates each pixel using perturbation and rebasing. It has no BLA. To zoom deeper than a 32-bit `float` allows, it stores exponents separately.
+
+| | `julia_mandelbrot` | `mandeljs` | Orbit tree |
+|---|---|---|---|
+| Splits, and translates the series | Yes | No | Yes |
+| Perturbation and rebasing | No | Yes | Yes |
+| Terms, without the constant | 3 | 2, and a third to check them | 16 |
+| Accurate if the last terms are at most | 1/1000 of the value | 1/1000 of the previous term | 2^-40 of the series |
+| Stops before points escape | No | No | Yes |
+| Finishes pixels | From tiles of 1 pixel | From the whole image | From tiles of up to 64 pixels, or 1024 if points could escape |
+| BLA, and detecting the inside of the set | No | No | Yes |
+
+Claude ported the splitting in `series_notebook.jl` to Python, and it does draw the Mandelbrot set. In three 128x128 views, the median escape iteration was 2 to 3 too high, which is expected because it iterates 4 at a time, but 6% to 18% of the pixels that escape were wrong by more than 8 iterations.
+
+**Not used:** the orbit tree was written without this source. However, splitting a tile and translating its series was published here first, so shouldn't be described as new. What we haven't found elsewhere is a finished version that combines it with perturbation, rebasing and BLA, although we haven't searched thoroughly.
 
 ## Other renderers
 
