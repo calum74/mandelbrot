@@ -211,6 +211,9 @@ public:
 
   auto size() const { return values.size(); }
 
+  // The same as operator[], for loops that need to be fast
+  const value_type *data() const { return values.data(); }
+
 protected:
   const std::vector<value_type> &get_values() const { return values; }
 

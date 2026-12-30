@@ -210,7 +210,7 @@ $a'_k = s^k \sum_{m=k}^K \binom{m}{k} a_m \Delta^{m-k}$
 
 **Radius of convergence:** a tile is split when $|a_{K-1}| + |a_K| > 2^{-40}\sum|a_k|$. This compares the last terms with the whole series, instead of with $a_1$, because $a_1$ is nearly 0 at the center of symmetrical images.
 
-**Finishing:** when a tile of at most 32 pixels needs to be split, its pixels are iterated separately, starting from $\epsilon + P(u)$. The slope starts from $P'(u)$. A tile is known to be inside the set if there is a disc that every $c$ in the tile maps into itself, see [interior_detector.hpp](../include/interior_detector.hpp).
+**Finishing:** when a tile of at most 64 pixels needs to be split, its pixels are iterated separately, starting from $\epsilon + P(u)$. The slope starts from $P'(u)$. A tile is known to be inside the set if there is a disc that every $c$ in the tile maps into itself, see [interior_detector.hpp](../include/interior_detector.hpp).
 
 ## Speed
 
@@ -260,6 +260,32 @@ Total time and geometric mean for the 67 views with up to 60,000 iterations, at 
 Four terms, as in the original idea, aren't enough. A step with 16 terms takes 37ns, compared with about 7ns to iterate one pixel, so it's worthwhile for tiles of more than about 5 to 10 pixels.
 
 Splitting into 2 instead of 4 made no significant difference. Neither did a tolerance of $2^{-30}$ or $2^{-48}$: these were 8% faster and 9% slower than $2^{-40}$, with 0.52% and 0.43% of pixels wrong instead of 0.44%.
+
+## Finishing pixels using SIMD
+
+*Added on 30th December 2026. The measurements above are from before this, when tiles were split down to 32 pixels.*
+
+About 85% of the time was spent on finishing the individual pixels. Each iteration depends on the previous one, so most of that was spent waiting. [pixel_batch.hpp](../include/pixel_batch.hpp) collects the pixels from many tiles, and iterates 4 of them at once. The pixels don't need to be related, because each one has its own position in the reference orbit. When one escapes, it's replaced by the next.
+
+An iteration takes about a third of the time (2.7ns instead of 8.3ns). The improvement to whole images is smaller, because each pixel has only about 110 iterations left, and is interrupted several times. For this reason, we don't look for cycles in the first 256 iterations of a pixel. As pixels are now cheaper, it's better to stop splitting tiles at 64 pixels.
+
+Total time, and the geometric mean of the speedups, at 500x500 relative to the tree without SIMD. The computer was slower than when the measurements above were made, so only compare the ratios.
+
+| Views | Without | With | Total speedup | Average speedup |
+|---|---|---|---|---|
+| Up to 150,000 iterations (84 views, best of 3) | 44.4s | 23.0s | 1.9 | 1.6 |
+| All (one run, which was noisy) | 60.1s | 38.0s | 1.6 | 1.4 |
+
+The accuracy is unchanged: 0.53% of pixels were wrong with and without SIMD, for 200 random pixels in each of 57 views.
+
+One of the 84 views was slower: *Flake*, by about 20%. Splitting down to 32 pixels avoids this, but the total speedup is then 1.7 instead of 1.9. *Cerebral Spin*, which has 500,000 iterations, was also about 15% slower, although most of its time is spent on the reference orbit.
+
+These didn't help:
+
+- **More lanes.** 8 to 24 lanes were slower than 4. Explicit vector types were no faster than letting the compiler vectorize the loop.
+- **Fewer terms for small tiles.** Continuing below 32 pixels with 4, 8 or 12 terms was 24% to 42% slower on average. When 16 terms aren't enough, 8 are only enough for a much smaller tile.
+- **BLA relative to the center of each tile.** Only 0.4% of the remaining pixel iterations were in runs of at least 8 that would be linear, so there's almost nothing to skip.
+- **Reusing the tree when zooming.** Tiles were only 15% of the time before SIMD, and the root was less than 1%. A zoom of 2 would only keep about a quarter of them.
 
 ## Limits
 

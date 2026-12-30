@@ -21,6 +21,7 @@
 
 #include "fractal_calculation.hpp"
 #include "orbit.hpp"
+#include "pixel_batch.hpp"
 #include "plane.hpp"
 
 #include <algorithm>
@@ -207,11 +208,15 @@ struct orbit_tree_options {
   double tolerance = 0x1p-40;
 
   // Tiles with at most this many pixels are split into pixels
-  int min_pixels = 32;
+  int min_pixels = 64;
 
   // Tiles with more pixels than this are always split before the pixels are
   // calculated, to share the work between threads.
   int max_pixels = 1024;
+
+  // Collect this many pixels before calculating them using SIMD. 0 means to
+  // calculate them one at a time.
+  int batch_pixels = 512;
 
   // 0 means to use all of the cores
   int threads = 0;
@@ -384,15 +389,14 @@ private:
 
   // The depth and slope of a pixel. These are the same formulae as
   // mandelbrot.cpp.
-  template <typename Orbit>
-  fractals::sloping_value get_value(const Orbit &z,
-                                    const DeltaType &derivative) const {
-    const double log2_norm = std::log2(numbers::norm(*z));
+  fractals::sloping_value get_value(const C &z, int iteration,
+                                    const C &derivative) const {
+    const double log2_norm = std::log2(numbers::norm(z));
     const double log_z = 0.5 * log2_norm * std::log(2.0);
     fractals::sloping_value result{
-        z.iteration() + 1 - std::log2(log2_norm) / std::log2(double(power)), 0,
+        iteration + 1 - std::log2(log2_norm) / std::log2(double(power)), 0,
         0};
-    const auto w = numbers::number_cast<C>(derivative) / *z;
+    const auto w = derivative / z;
     const double scale = -1.0 / (log_z * std::log(double(power)));
     const float dx = float(scale * (w * column).real()),
                 dy = float(scale * (w * row).real());
@@ -483,6 +487,7 @@ private:
     orbit_tree_statistics &statistics;
     std::vector<tile> stack = {};
     std::vector<fractals::calculated_point> points = {};
+    std::vector<batch_pixel> batch = {}; // Pixels waiting to be calculated
 
     enum class result { split, pixels, interior, change_type };
 
@@ -503,6 +508,10 @@ private:
           t = std::move(stack.back());
           stack.pop_back();
           calculate(t);
+          if (!batch.empty() &&
+              (stack.empty() ||
+               batch.size() >= std::size_t(tree.options.batch_pixels)))
+            calculate_batch();
         }
       }
     }
@@ -744,6 +753,7 @@ private:
         fn(std::span<const fractals::calculated_point>(points));
     }
 
+    // Calculates a pixel, or adds it to `batch`
     void calculate_pixel(const tile &t, int x, int y) {
       const std::complex<double> position{double(x), double(y)};
       const auto u =
@@ -758,13 +768,67 @@ private:
           tree.reference, tree.get_delta(position), t.current.n, t.current.j,
           numbers::normalize(t.current.epsilon + distance)};
       ++statistics.pixels;
+      if (tree.options.batch_pixels > 0) {
+        const auto epsilon = numbers::number_cast<C>(z.epsilon);
+        if (!extended || magnitude_bound(epsilon) > batch_type::min_start) {
+          batch.push_back({x, y, z.iteration(), z.reference_iteration(), epsilon,
+                           numbers::number_cast<C>(z.get_delta()),
+                           numbers::number_cast<C>(*derivative), t.current.n});
+          return;
+        }
+      }
+      finish_pixel(x, y, t.current.n, z, derivative);
+    }
+
+    void finish_pixel(int x, int y, int start,
+                      perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
+                      orbit_derivative<DeltaType> &derivative) {
       if (iterate_until_escaped(z, tree.max_iterations, max_norm, &tree.table,
                                 nullptr, derivative)) {
-        statistics.shared_iterations += t.current.n;
-        statistics.total_iterations += z.iteration();
-        points.push_back({x, y, tree.get_value(z, *derivative)});
+        add_escaped(x, y, start, z.iteration(), *z,
+                    numbers::number_cast<C>(*derivative));
       } else
         points.push_back({x, y, {0, 0, 0}});
+    }
+
+    void add_escaped(int x, int y, int start, int iteration, const C &z,
+                     const C &derivative) {
+      statistics.shared_iterations += start;
+      statistics.total_iterations += iteration;
+      points.push_back({x, y, tree.get_value(z, iteration, derivative)});
+    }
+
+    // Continues a pixel that needs more precision
+    void resume_pixel(const batch_pixel &p) {
+      using numbers::number_cast, numbers::normalize;
+      perturbation_orbit<C, DeltaType, ReferenceOrbit> z{
+          tree.reference, tree.get_delta({double(p.x), double(p.y)}), p.n, p.j,
+          normalize(number_cast<DeltaType>(p.epsilon))};
+      orbit_derivative<DeltaType> derivative(
+          tree.pixel_size, normalize(number_cast<DeltaType>(p.derivative)));
+      finish_pixel(p.x, p.y, p.start, z, derivative);
+    }
+
+    using batch_type = pixel_batch<ReferenceOrbit, extended>;
+
+    void calculate_batch() {
+      points.clear();
+      batch_type calculation(tree.reference,
+                             numbers::number_cast<double>(tree.pixel_size),
+                             tree.max_iterations, max_norm);
+      using outcome = typename batch_type::outcome;
+      calculation.calculate(
+          batch, stop, [&](const batch_pixel &p, const C &z, outcome result) {
+            if (result == outcome::escaped)
+              add_escaped(p.x, p.y, p.start, p.n, z, p.derivative);
+            else if (result == outcome::interior)
+              points.push_back({p.x, p.y, {0, 0, 0}});
+            else
+              resume_pixel(p);
+          });
+      batch.clear();
+      if (!points.empty())
+        fn(std::span<const fractals::calculated_point>(points));
     }
   };
 };

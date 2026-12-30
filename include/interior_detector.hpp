@@ -67,6 +67,9 @@ public:
   // Whether is_interior() could return true for a value with this norm
   bool is_candidate(double norm) const { return norm <= threshold; }
 
+  // The largest norm for which is_candidate() is true
+  double candidate_threshold() const { return threshold; }
+
   // Whether the center of the disc has an attracting cycle, even if we couldn't
   // prove it for the entire disc.
   bool found_cycle() const { return cycle; }

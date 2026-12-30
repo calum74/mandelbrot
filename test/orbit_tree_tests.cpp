@@ -85,6 +85,30 @@ bookmark view(const char *name, const char *re, const char *im,
           {"Radius", radius}, {"Iterations", iterations}};
 }
 
+// Calculates pixels using SIMD, one at a time, and in small batches
+void test_batches() {
+  // The orbit of i never escapes, and its neighbours are too close for a double
+  const auto deep = view("Deep", "0", "1", "1e-400", "5000");
+  const auto whole = view("Whole set", "-0.5", "0", "2", "1000");
+  // Not a multiple of the number of lanes
+  constexpr int w = 61, h = 47;
+  auto &options = fractals::get_orbit_tree_settings().options;
+  const auto defaults = options;
+  for (int batch_pixels : {0, 1, 512})
+    // 0 calculates every pixel from the beginning, without using the series
+    for (double tolerance : {0.0, defaults.tolerance}) {
+      options.batch_pixels = batch_pixels;
+      options.tolerance = tolerance;
+      std::cout << "Batches of " << batch_pixels << ", ";
+      assert(compare(2, mandelbrot_fractal, deep, w, h) < 0.01);
+      assert(compare(2, mandelbrot_fractal, whole, w, h) < 0.01);
+      assert(compare(3, mandelbrot3_fractal, whole, w, h) < 0.01);
+      assert(compare(6, mandelbrot6_fractal, whole, w, h) < 0.01);
+      assert(compare(7, mandelbrot7_fractal, whole, w, h) < 0.01);
+    }
+  options = defaults;
+}
+
 class test_listener : public fractals::view_listener {
 public:
   std::atomic<int> started = 0, finished = 0;
@@ -174,6 +198,7 @@ int main() {
       view("Mech", "-0.56973917805030907432381", "0.63573327481760540268984",
            "3.426e-20", "12292");
   assert(compare(2, mandelbrot_fractal, whole, 150, 100) < 0.01);
+  test_batches();
   assert(compare(2, mandelbrot_fractal, mech, 150, 100) < 0.02);
   assert(compare(2, mandelbrot_fractal, mech, 70, 100, 0.5) < 0.02);
   // Tiny and thin images

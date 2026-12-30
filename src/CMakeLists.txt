@@ -14,6 +14,7 @@ add_library(mandelbrot
     mandelbrot.cpp
     mandeldrop.cpp
     orbit_tree.cpp
+    pixel_batch.cpp
     pixel_symmetry.cpp
     radius.cpp
     register_fractals.cpp
