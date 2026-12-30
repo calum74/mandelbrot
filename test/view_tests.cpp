@@ -368,6 +368,140 @@ void test_gradient_when_rotating() {
   block_points = false;
 }
 
+// There is a hard limit on the radius, however we get there
+void test_zoom_limit() {
+  two_depths_listener listener;
+  release_deep = true;
+  fractals::AnimatedRenderer renderer(listener);
+  auto &view = renderer.view;
+  const auto &min_radius = fractals::view_coords::min_radius();
+
+  auto wait_for = [](auto condition) {
+    auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!condition()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+  auto get_coords = [&] {
+    fractals::view_coords coords;
+    view.copy_coords(coords, true);
+    return coords;
+  };
+  auto wait_for_animation = [&] {
+    wait_for([&] { return !renderer.get_progress().animating; });
+  };
+  auto at_limit = [&] {
+    auto r = get_coords().r;
+    assert(r >= min_radius);
+    return r < min_radius * (1 + 1e-5);
+  };
+  // `ratio` is relative to the limit
+  auto start_at = [&](double ratio) {
+    renderer.set_coords({0.1, 0.2, min_radius * ratio, 500});
+  };
+
+  renderer.resize(64, 64);
+  renderer.set_fractal(two_depths_fractal{}, true);
+  assert(numbers::to_string(
+             numbers::number_cast<numbers::radius>(min_radius), 1) ==
+         "1.0e-10000");
+
+  // Going straight there, including radii that are rounded down to 0
+  for (double ratio : {1.0, 0.5, 1e-10, 0.0}) {
+    start_at(ratio);
+    assert(get_coords().r == min_radius);
+  }
+  start_at(1.5);
+  assert(!at_limit());
+
+  // The mouse wheel. The point under the cursor stays in the same place.
+  auto before = get_coords();
+  auto fixed = before.map_point(64, 64, 10, 20);
+  renderer.zoom(0.5, 10, 20, false);
+  assert(at_limit());
+  auto after = get_coords();
+  fixed = after.map_point(64, 64, 10, 20);
+  auto p = before.map_point(
+      64, 64, {fixed.first, fixed.second, before.r, before.max_iterations});
+  assert(std::abs(p.x - 10) < 1e-6 && std::abs(p.y - 20) < 1e-6);
+  for (int i = 0; i < 10; ++i)
+    renderer.zoom(0.5, 10, 20, false);
+  assert(get_coords().same_view(after)); // Doesn't drift
+  renderer.zoom(2, 10, 20, false);
+  assert(!at_limit());
+
+  // Pinching
+  start_at(1.5);
+  renderer.zoom_and_rotate(0.5, 0, 10, 20);
+  assert(at_limit());
+  after = get_coords();
+  renderer.zoom_and_rotate(0.5, 0, 10, 20);
+  assert(get_coords().same_view(after));
+  renderer.zoom_and_rotate(0.5, 0.1, 10, 20); // Can still rotate
+  assert(at_limit());
+  assert(std::abs(get_coords().rotation - 0.1) < 1e-9);
+  renderer.scroll(5, 5); // and scroll
+  assert(at_limit());
+
+  // A single animated step
+  start_at(1.5);
+  renderer.set_cursor(10, 20);
+  renderer.smooth_zoom_in();
+  wait_for_animation();
+  assert(at_limit());
+  after = get_coords();
+  renderer.smooth_zoom_in();
+  assert(!renderer.get_progress().animating);
+  assert(get_coords().same_view(after));
+
+  // Continuous zooms, which stop by themselves
+  view.navigate_step_duration = view.animate_step_duration = 30ms;
+  for (bool wait : {false, true}) {
+    view.wait_for_completion = wait;
+    start_at(5);
+    renderer.zoom_at_cursor();
+    wait_for_animation();
+    assert(at_limit());
+    after = get_coords();
+    renderer.zoom_at_cursor();
+    assert(!renderer.get_progress().animating);
+    assert(get_coords().same_view(after));
+
+    start_at(5);
+    renderer.auto_navigate();
+    wait_for_animation();
+    assert(at_limit());
+    renderer.auto_navigate();
+    assert(!renderer.get_progress().animating);
+  }
+
+  // Interrupting the last step
+  start_at(1.5);
+  view.navigate_step_duration = 10s;
+  renderer.zoom_at_cursor();
+  assert(renderer.get_progress().animating);
+  std::this_thread::sleep_for(50ms);
+  renderer.cancel_animations();
+  assert(!renderer.get_progress().animating);
+  assert(!at_limit());
+
+  // Zooming to a center, which only moves if we are at the limit
+  auto center = get_coords();
+  center.x += min_radius * 0.25;
+  assert(renderer.zoom_to(get_coords(), center));
+  wait_for_animation();
+  assert(at_limit());
+  assert(get_coords().x == center.x);
+  center.x += min_radius * 0.25;
+  assert(renderer.zoom_to(get_coords(), center));
+  assert(!renderer.get_progress().animating);
+  assert(at_limit());
+  assert(get_coords().x == center.x);
+
+  wait_for([&] { return renderer.fully_calculated(); });
+}
+
 void test_empty_range() {
   auto shader = fractals::make_shader();
   fractals::shader_parameters before, after;
@@ -385,5 +519,6 @@ int main() {
   test_gradient_when_rotating();
   test_reset_gradient();
   test_animate_to_current_position();
+  test_zoom_limit();
   return 0;
 }

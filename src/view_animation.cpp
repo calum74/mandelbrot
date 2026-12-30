@@ -181,6 +181,7 @@ void fractals::view_animation::navigate_at_cursor(int x, int y) {
   if (mode == animation::none) {
     mode = animation::navigate_at_cursor;
     view.animate_to(x, y, navigate_step_duration, wait_for_completion);
+    stop_at_zoom_limit();
   } else {
     mode = animation::none;
     view.stop_current_animation_and_set_as_current();
@@ -212,6 +213,12 @@ fractals::view_animation::get_step_duration(
   return {duration, false};
 }
 
+void fractals::view_animation::stop_at_zoom_limit() {
+  // This doesn't interrupt the last step
+  if (!view.can_zoom_in())
+    mode = animation::none;
+}
+
 void fractals::view_animation::animation_loop() {
   std::unique_lock<std::mutex> lock(mutex);
   constexpr auto max_step_size = 5s;
@@ -223,6 +230,7 @@ void fractals::view_animation::animation_loop() {
     case animation::navigate_at_cursor: {
       auto [duration, wait] = get_step_duration(navigate_step_duration);
       view.animate_to(mouse_x, mouse_y, duration, wait);
+      stop_at_zoom_limit();
     } break;
     case animation::navigate_to_point: {
 
@@ -245,6 +253,7 @@ void fractals::view_animation::animation_loop() {
     case animation::navigate_randomly: {
       auto [duration, wait] = get_step_duration(animate_step_duration);
       view.animate_to(random_x, random_y, duration, wait);
+      stop_at_zoom_limit();
       break;
     }
     case animation::start_navigate_to_point:
@@ -337,6 +346,7 @@ void fractals::view_animation::navigate_randomly() {
     mode = animation::navigate_randomly;
     auto [duration, wait] = get_step_duration(animate_step_duration);
     view.animate_to(random_x, random_y, duration, wait);
+    stop_at_zoom_limit();
   }
 }
 

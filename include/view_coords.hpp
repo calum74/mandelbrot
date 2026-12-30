@@ -15,7 +15,10 @@ struct mapped_point {
 // The coordinates of the current view, specified in high_precision numbers.
 class view_coords {
   public:
-  using value_type = numbers::real_number<4096, 0, 0>; // 4096 with no exponent
+  // The number of fractional bits. This is enough for min_radius(), plus at least
+  // the 96 bits needed by numbers::valid_precision().
+  static constexpr int precision = 33344;
+  using value_type = numbers::real_number<precision, 0, 0>; // No exponent
   value_type x, y, r;
   int max_iterations;
 
@@ -40,6 +43,12 @@ class view_coords {
   view_coords(const view_parameters &);
 
   void write(view_parameters&) const;
+
+  // The radius of the deepest view that can be displayed, 1e-10000
+  static const value_type &min_radius();
+
+  // Increases r to min_radius() if it's any smaller
+  void limit_radius();
 
   // Gets the natural log of r
   numbers::radius radius() const;

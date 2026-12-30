@@ -400,6 +400,7 @@ void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
 
   auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = vc;
+  calculation_coords.limit_radius();
   calculation_coords.pixel_aspect = pixel_aspect;
   previous_values_are_fully_evaluated = false;
   displayed_values_are_fully_evaluated = false;
@@ -407,6 +408,19 @@ void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
   if (recalculate)
     start_calculating();
 }
+
+double fractals::view::limit_zoom(double ratio) const {
+  static const numbers::radius min_radius =
+      numbers::number_cast<numbers::radius>(view_coords::min_radius());
+  const double min_ratio =
+      (min_radius / calculation_coords.radius()).to_double();
+  if (ratio >= min_ratio)
+    return ratio;
+  // Ignore rounding errors once we have reached the limit
+  return min_ratio > 1 - 1e-6 ? 1 : min_ratio;
+}
+
+bool fractals::view::can_zoom_in() const { return limit_zoom(0.5) < 1; }
 
 bool fractals::view::valid() const {
   return fractal && listener && calculation_threads > 0 &&
@@ -451,6 +465,7 @@ void fractals::view::animate_to(double x, double y,
   int max_iterations = calculation_coords.max_iterations;
   auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = new_coords;
+  calculation_coords.limit_radius();
   calculation_coords.max_iterations = max_iterations;
   calculation_coords.pixel_aspect = pixel_aspect;
   if (calculation_coords.max_iterations < min_iterations)
@@ -473,14 +488,27 @@ void fractals::view::animate_to(double x, double y,
 void fractals::view::animate_to(int x, int y,
                                 std::chrono::duration<double> duration,
                                 bool wait) {
+  if (!can_zoom_in())
+    return;
+  const double ratio = limit_zoom(0.5);
   animate_to(x, y, duration, wait,
-             calculation_coords.zoom(0.5, width(), height(), x, y), 0.5);
+             calculation_coords.zoom(ratio, width(), height(), x, y), ratio);
 }
 
-void fractals::view::animate_to(const view_coords &new_coords,
+void fractals::view::animate_to(const view_coords &target,
                                 std::chrono::duration<double> duration,
                                 bool wait) {
+  auto new_coords = target;
+  new_coords.limit_radius();
   double ratio = (new_coords.radius() / calculation_coords.radius()).to_double();
+
+  // There is nothing to animate if we can't zoom, so go straight there
+  if (std::abs(1 - ratio) < 1e-6) {
+    stop_calculating(); // The listener can change max_iterations
+    new_coords.max_iterations = calculation_coords.max_iterations;
+    set_coords(new_coords, true);
+    return;
+  }
 
   // Find the point (x,y) that stays in the same place during the zoom, given
   // that the center of the new view is currently displayed at (p.x,p.y). This
@@ -497,6 +525,11 @@ void fractals::view::animate_to(const view_coords &new_coords,
 void fractals::view::animate_to_center(std::chrono::duration<double> duration,
                                        bool wait, double ratio,
                                        int min_iterations) {
+  if (ratio < 1) {
+    if (!can_zoom_in())
+      return;
+    ratio = limit_zoom(ratio);
+  }
   animate_to(width() / 2.0, height() / 2.0, duration, wait,
              calculation_coords.zoom(ratio), ratio, min_iterations);
 }
@@ -508,11 +541,15 @@ void fractals::view::zoom(int x, int y, double r) {
     r = 2;
   if (r < 0.5)
     r = 0.5;
+  r = limit_zoom(r);
+  if (r == 1.0)
+    return;
 
   freeze_current_view();
   end_gesture();
 
   calculation_coords = calculation_coords.zoom(r, width(), height(), x, y);
+  calculation_coords.limit_radius();
 
   map_values(values, current_calculation_values, x * (1 - r) - grid_shift.x,
              y * (1 - r) - grid_shift.y, r);
@@ -529,7 +566,10 @@ void fractals::view::end_gesture() {
 
 void fractals::view::zoom_and_rotate(double ratio, double angle, double x,
                                      double y) {
-  if (!valid() || !(ratio > 0) || (ratio == 1 && angle == 0))
+  if (!valid() || !(ratio > 0))
+    return;
+  ratio = limit_zoom(ratio);
+  if (ratio == 1 && angle == 0)
     return;
 
   freeze_current_view();
@@ -545,6 +585,7 @@ void fractals::view::zoom_and_rotate(double ratio, double angle, double x,
   gesture_transform = gesture_transform.after(step);
   calculation_coords = calculation_coords.zoom_and_rotate(
       ratio, angle, width(), height(), x, y);
+  calculation_coords.limit_radius();
 
   // Points that seemed to be in the set could escape if there are more
   // iterations, and zooming in can reveal details that were between them.
@@ -640,6 +681,7 @@ void fractals::view::stop_current_animation_and_set_as_current() {
   calculation_coords =
       calculation_coords.zoom((1.0 / current_step_ratio) * rendered_zoom_ratio,
                               width(), height(), zoom_x, zoom_y);
+  calculation_coords.limit_radius();
   current_calculation_values = values;
   if (rendered_zoom_ratio == 1.0)
     grid_shift = previous_grid_shift; // The animation didn't start

@@ -47,6 +47,10 @@ public:
   // pixel, and only changes when starting a calculation.
   pixel_symmetry::grid_shift get_grid_shift() const { return grid_shift; }
 
+  // Whether we are above view_coords::min_radius(). All of the functions below
+  // stop zooming in at this radius, and do nothing if we are already there.
+  bool can_zoom_in() const;
+
   // Performs a smooth zoom x2 to the specified point.
   void animate_to(int x, int y, std::chrono::duration<double> duration,
                   bool wait_for_completion);
@@ -57,7 +61,7 @@ public:
                          int min_iterations = 0);
 
   // Performs a smooth zoom to the given coordinates, which must have a smaller
-  // radius than the current view.
+  // radius than the current view. Goes straight there if we can't zoom in.
   void animate_to(const view_coords &new_coords,
                   std::chrono::duration<double> duration,
                   bool wait_for_completion);
@@ -108,6 +112,10 @@ private:
   view_listener *listener;
 
   view_coords calculation_coords; // What we're currently calculating
+
+  // Increases the zoom ratio if it would go below view_coords::min_radius().
+  // Returns 1 if it's not possible to zoom in.
+  double limit_zoom(double ratio) const;
 
   std::atomic<bool> symmetry_enabled = true;
   std::atomic<bool> orbit_tree_enabled = false;

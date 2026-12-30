@@ -59,8 +59,7 @@ public:
   }
 
   static bool valid_for(const view_coords &c) {
-    return c.r <= 2 &&
-           numbers::valid_precision(number_cast<HighPrecisionReal>(c.r));
+    return numbers::valid_precision(number_cast<HighPrecisionReal>(c.r));
   }
 
   static view_coords initial_coords() {

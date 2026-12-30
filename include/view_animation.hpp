@@ -99,6 +99,10 @@ private:
   numbers::radius zoom_limit;
   int zoom_limit_iterations = 0; // The iterations needed at zoom_limit
 
+  // Call this after each step, so that a continuous zoom ends at the smallest
+  // possible radius. Requires mutex.
+  void stop_at_zoom_limit();
+
   // Estimates the iterations needed when zooming to zoom_limit
   int estimate_iterations(numbers::radius r) const;
 

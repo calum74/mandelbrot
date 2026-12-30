@@ -53,6 +53,21 @@ std::pair<double, double> fractals::view_coords::display_size(int w,
   return {w, h * pixel_aspect};
 }
 
+const fractals::view_coords::value_type &
+fractals::view_coords::min_radius() {
+  static const value_type result = [] {
+    value_type r;
+    std::stringstream("1e-10000") >> r;
+    return r;
+  }();
+  return result;
+}
+
+void fractals::view_coords::limit_radius() {
+  if (r < min_radius())
+    r = min_radius();
+}
+
 fractals::view_coords fractals::view_coords::scroll(int w, int h, int dx,
                                                     int dy) const {
   auto result = *this;
@@ -96,15 +111,14 @@ fractals::view_coords fractals::view_coords::zoom(double ratio, int w, int h,
                                                   const value_type &CX,
                                                   const value_type &CY) const {
 
-  view_coords::value_type ratio2{ratio};
   view_coords new_coords;
   new_coords.max_iterations = max_iterations;
   new_coords.pixel_aspect = pixel_aspect;
   new_coords.rotation = rotation;
   new_coords.depth_offset = depth_offset;
-  new_coords.x = CX - (CX - x) * ratio2;
-  new_coords.y = CY - (CY - y) * ratio2;
-  new_coords.r = r * ratio2;
+  new_coords.x = CX - (CX - x) * ratio;
+  new_coords.y = CY - (CY - y) * ratio;
+  new_coords.r = r * ratio;
 
   return new_coords;
 }
@@ -114,11 +128,11 @@ fractals::view_coords::zoom_and_rotate(double ratio, double angle, int w, int h,
                                        double cx, double cy) const {
   auto [CX, CY] = map_point(w, h, cx, cy);
   auto result = *this;
-  const value_type u{ratio * std::cos(angle)}, v{ratio * std::sin(angle)};
+  const double u = ratio * std::cos(angle), v = ratio * std::sin(angle);
   const value_type dx = x - CX, dy = y - CY;
   result.x = CX + dx * u - dy * v;
   result.y = CY + dx * v + dy * u;
-  result.r = r * value_type{ratio};
+  result.r = r * ratio;
   result.rotation = std::remainder(rotation + angle, 2 * std::numbers::pi);
   return result;
 }

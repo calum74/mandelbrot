@@ -62,13 +62,14 @@ public:
         init, max_iterations, stop);
   }
 
-  // Are the given coordinates valid. Use this to prevent zooming out too far
-  // or to select a different implementation for different resolutions.
+  // Are the given coordinates valid. Use this to select a different
+  // implementation for different resolutions.
   // The call to `valid_precision` checks the size of the radius relative to
-  // the size of a BigReal to make sure we have sufficient accuracy.
+  // the size of a BigReal to make sure we have sufficient accuracy. There is no
+  // upper limit, because the last implementation, which is by far the slowest, is
+  // used if none of them are valid.
   static bool valid_for(const view_coords &c) {
-    return c.r <= 2 &&
-           numbers::valid_precision(number_cast<HighPrecisionReal>(c.r));
+    return numbers::valid_precision(number_cast<HighPrecisionReal>(c.r));
   }
 
   // The initial coordinates to view the Mandelbrot set.

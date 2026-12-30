@@ -131,6 +131,18 @@ template <int N> void test_multiply() {
     int shift = rng() % N;
     assert(a * (one >> shift) == a >> shift);
 
+    // Multiplying by a double, which can be large, small or negative
+    double x = std::ldexp(double(rng() >> 11), int(rng() % 80) - 75);
+    if (rng() % 2)
+      x = -x;
+    // R{x} is rounded, and c magnifies this by up to 1000
+    assert_close(c * x, c * R{x}, 1000 + R::parts);
+    // Small enough that R{x} would have lost some of its bits
+    if (N <= 1000) // In the range of a double
+      assert(one * std::ldexp(3.0, -N) == (R{3} >> N));
+    assert(a * 0.0 == zero && !(a * 0.0).negative());
+    assert(a * 1.0 == a && a * -1.0 == -a);
+
     // Integers up to 1000 magnify the truncation errors
     const std::uint64_t tolerance = 10000 * R::parts;
     assert_close(a * (b + c), a * b + a * c, tolerance);
@@ -177,12 +189,27 @@ template <int N> void test_text() {
   assert(parse("0") == R{0});
   assert(parse("-12") == R{-12});
 
-  // Parsing multiplies by an inexact 0.1, so is less accurate than operator*
-  const std::uint64_t tolerance = 1000 * R::parts;
+  // Parsing rounds down
+  const std::uint64_t tolerance = 2;
   assert_close(parse("0.5"), R{0.5}, tolerance);
   assert_close(parse("-3.25"), R{-3.25}, tolerance);
   assert_close(parse("1.25e1"), R{12.5}, tolerance);
   assert_close(parse("125e-2"), R{1.25}, tolerance);
+  assert(parse("0.00125e5") == R{125});
+  assert(parse("1e3") == R{1000});
+  assert(parse("12.5e0") == parse("12.5"));
+  assert_close(parse("0.0000000000000000000025e20"), R{0.25}, tolerance);
+  assert(parse("1e-1000000000") == R{0});
+  assert(parse("") == R{0});
+  // Zeros that span several steps
+  assert(parse("0." + std::string(25, '0') + "1") == parse("1e-26"));
+  {
+    std::stringstream ss;
+    ss << std::setprecision(17) << R{0.0000152587890625}; // 2^-16
+    auto text = ss.str();
+    if (R::parts > 2)
+      assert(text == "0.00001525878906250");
+  }
 
   auto a = make_random<N>();
   std::stringstream ss;
@@ -244,8 +271,9 @@ int main() {
   test<threshold>();
   test<threshold + 1>();
   test<33>();
-  test<65>(); // The largest used by make_fractal()
+  test<65>();
   test<129>();
+  test<522>(); // The largest used by generate_fractal()
   test_known_digits();
   std::cout << "All high precision tests passed\n";
 }

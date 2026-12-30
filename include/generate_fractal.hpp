@@ -8,7 +8,9 @@ namespace fractals {
         typename Fractal::template precision<50>::type, typename Fractal::template precision<128>::type,
         typename Fractal::template precision<256>::type, typename Fractal::template precision<640>::type,
         typename Fractal::template precision<1024>::type, typename Fractal::template precision<1596>::type,
-        typename Fractal::template precision<2048>::type, typename Fractal::template precision<4096>::type>
+        typename Fractal::template precision<2048>::type, typename Fractal::template precision<4096>::type,
+        typename Fractal::template precision<8192>::type, typename Fractal::template precision<16384>::type,
+        typename Fractal::template precision<view_coords::precision>::type>
     generate_fractal(const char *name, const char * family) {
       return {name, family};
     }

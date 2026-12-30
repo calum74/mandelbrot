@@ -29,8 +29,9 @@ auto select_precision(const view_coords &coords, int power, Fn &&fn)
 
   int required = 64 - coords.radius().ln_r() / std::log(2.0);
   auto select = [&]<int N>() {
-    return detail::select_precision<N, 128, 256, 640, 1024, 2048, 4096>(
-        required, fn);
+    return detail::select_precision<N, 128, 256, 640, 1024, 2048, 4096, 8192,
+                                    16384, view_coords::precision>(required,
+                                                                   fn);
   };
 
   switch (power) {

@@ -11,9 +11,11 @@
 #include "limb_arithmetic.hpp"
 #include "number_cast.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <string>
 
 namespace numbers
 {
@@ -194,6 +196,36 @@ namespace numbers
         result[i] = product[2 * (n - 1) - i];
     }
 
+    // a *= b, ignoring the sign. The integer part can overflow.
+    template <int N>
+    void raw_mul_small(high_precision_real<N> &a, limb b)
+    {
+      limb carry = 0;
+      for (int i = a.size() - 1; i >= 0; i--)
+      {
+        limb high;
+        limb low = mul_wide(a[i], b, high);
+        low += carry;
+        carry = high + (low < carry);
+        a[i] = low;
+      }
+    }
+
+    // a /= b, ignoring the sign and rounding down.
+    template <int N>
+    void raw_div_small(high_precision_real<N> &a, std::uint32_t b)
+    {
+      // Halves are used because there is no portable 128-bit division
+      std::uint64_t remainder = 0;
+      for (int i = 0; i < a.size(); i++)
+      {
+        const std::uint64_t high = (remainder << 32) | (a[i] >> 32);
+        const std::uint64_t low = ((high % b) << 32) | (a[i] & 0xffffffffull);
+        a[i] = ((high / b) << 32) | (low / b);
+        remainder = low % b;
+      }
+    }
+
     template <int N>
     int raw_cmp(const high_precision_real<N> &a, const high_precision_real<N> &b)
     {
@@ -262,7 +294,7 @@ namespace numbers
   template <int N>
   high_precision_real<N> operator/(const high_precision_real<N> &a, double d)
   {
-    return a * high_precision_real<N>{1.0 / d};
+    return a * (1.0 / d);
   }
 
   template <int N>
@@ -276,7 +308,7 @@ namespace numbers
       return result;
     }
     else
-      return a * high_precision_real<N>{1.0 / n};
+      return a * (1.0 / n);
   }
 
   template <int N>
@@ -401,10 +433,47 @@ namespace numbers
     return true;
   }
 
+  // This is much faster than multiplying two high_precision_reals. The result is
+  // exact, except that it's rounded towards 0.
   template <int N>
   high_precision_real<N> operator*(const high_precision_real<N> &a, double b)
   {
-    return a * high_precision_real<N>{b};
+    constexpr int parts = high_precision_real<N>::parts;
+    constexpr int part_bits = high_precision_real<N>::part_bits;
+
+    // |b| = mantissa * 2^exponent
+    int exponent = 0;
+    const auto mantissa = static_cast<detail::limb>(
+        std::ldexp(std::frexp(std::abs(b), &exponent), 53));
+    exponent -= 53;
+
+    // product[0] is the overflow from the integer part
+    detail::limb product[parts + 1], carry = 0;
+    for (int i = parts - 1; i >= 0; --i)
+    {
+      detail::limb high;
+      detail::limb low = detail::mul_wide(a[i], mantissa, high);
+      low += carry;
+      carry = high + (low < carry);
+      product[i + 1] = low;
+    }
+    product[0] = carry;
+
+    // Shift right by 64*whole + bits, where 0 <= bits < 64
+    const int whole = (-exponent) >> 6;
+    const int bits = (-exponent) & (part_bits - 1);
+    auto get = [&](int i) { return i >= 0 && i <= parts ? product[i] : 0; };
+
+    high_precision_real<N> result;
+    for (int i = 0; i < parts; ++i)
+    {
+      const int from = i + 1 - whole;
+      result[i] = get(from) >> bits;
+      if (bits > 0)
+        result[i] |= get(from - 1) << (part_bits - bits);
+    }
+    result.negative() = a.negative() != (b < 0) && !is_zero(result);
+    return result;
   }
 
   template <int N>
@@ -524,23 +593,25 @@ namespace numbers
       int digits = (n.size() - 1) * high_precision_real<N>::part_bits *
                    0.301; // 0.301 = std::log(2) / std::log(10);
 
-      // A naive O(N^2) algorithm.
-      high_precision_real<N> ten{10};
-
       if (digits > os.precision())
         digits = static_cast<int>(os.precision());
 
-      for (int i = 0; i < digits; i++)
+      // Each step gets the next 18 digits, which fit into a part
+      constexpr int step = 18;
+      for (int i = 0; i < digits; i += step)
       {
         n[0] = 0;
-        n = n * ten;
-        os << n[0];
+        detail::raw_mul_small(n, 1000000000000000000ull);
+        auto text = std::to_string(n[0]);
+        text.insert(0, step - text.size(), '0');
+        os.write(text.data(), std::min(step, digits - i));
       }
     }
 
     return os;
   }
 
+  // No longer needed: only used by the tests.
   template <int N>
   void make_tenth(high_precision_real<N> &tenth)
   {
@@ -555,86 +626,73 @@ namespace numbers
       tenth[tenth.size() - 1] = 0x999999999999999aull;
   }
 
+  // The time is proportional to the number of digits multiplied by the number of
+  // parts. The result is truncated, and is accurate to about one unit in the
+  // last part.
   template <int N>
   std::istream &operator>>(std::istream &is, high_precision_real<N> &n)
   {
-    char ch;
-    bool negative;
-    ch = is.peek();
-    n.negative() = false;
-    if (ch == '-')
+    n = {};
+    const bool negative = is.peek() == '-';
+    if (negative)
+      is.get();
+
+    // All of the digits, before and after the decimal point
+    std::string digits;
+    auto read_digits = [&]
     {
-      is.get(ch);
-      negative = true;
+      while (is.peek() >= '0' && is.peek() <= '9')
+        digits.push_back(static_cast<char>(is.get()));
+    };
+
+    read_digits();
+    int point = static_cast<int>(digits.size()); // Digits before the point
+    if (is.peek() == '.')
+    {
+      is.get();
+      read_digits();
     }
-    else
-    {
-      negative = false;
-    }
-
-    // Read up to the decimal point
-
-    for (int i = 0; i < n.size(); i++)
-      n[i] = 0;
-
-    do
-    {
-      ch = is.peek();
-      if (std::isdigit(ch))
-      {
-        is.get(ch);
-        n[0] = n[0] * 10 + (ch - '0');
-      }
-    } while (std::isdigit(ch));
-
-    // Construct 0.1 in binary
-    high_precision_real<N> tenth, mult;
-    make_tenth(tenth);
-    mult = tenth;
-
-    if (ch != 'e')
-    {
-      if (ch != '.')
-      {
-        n.negative() = negative;
-        return is;
-      }
-      is.get(ch); // Skip '.'
-
-      do
-      {
-        ch = is.peek();
-        if (std::isdigit(ch))
-        {
-          is.get(ch);
-          high_precision_real<N> i;
-          // Not very optimal algorithm
-          i[0] = (ch - '0');
-          n = n + (i * mult);
-          mult = mult * tenth;
-        }
-      } while (std::isdigit(ch));
-    }
-
-    if (ch == 'e')
+    if (is.peek() == 'e')
     {
       int power = 0;
-      is >> ch >> power;
-
-      // This is super-inefficient
-      while (power < 0)
-      {
-        n = n * tenth;
-        power++;
-      }
-      while (power > 0)
-      {
-        n = n * 10;
-        power--;
-      }
+      is.get();
+      is >> power;
+      // Anything outside of this range is 0 or overflows
+      constexpr int max_power = 1000000;
+      point += std::clamp(power, -max_power, max_power);
     }
 
-    n.negative() = negative; // Set last because we're adding in the loop
+    // The fraction, starting from the least significant digits
+    constexpr int step = 9; // Must fit into 32 bits
+    const int size = static_cast<int>(digits.size());
+    const int begin = std::max(point, 0);
+    for (int end = size; end > begin;)
+    {
+      const int start = std::max(begin, end - step);
+      std::uint32_t value = 0, scale = 1;
+      for (int i = start; i < end; ++i)
+      {
+        value = value * 10 + (digits[i] - '0');
+        scale *= 10;
+      }
+      n[0] = value; // This was 0
+      detail::raw_div_small(n, scale);
+      end = start;
+    }
+
+    // Leading zeros in the fraction
+    for (int zeros = -point; zeros > 0 && !is_zero(n); zeros -= step)
+    {
+      std::uint32_t scale = 1;
+      for (int i = 0; i < std::min(zeros, step); ++i)
+        scale *= 10;
+      detail::raw_div_small(n, scale);
+    }
+
+    for (int i = 0; i < point; ++i)
+      n[0] = n[0] * 10 + (i < size ? digits[i] - '0' : 0);
+
+    n.negative() = negative;
     return is;
   }
 
