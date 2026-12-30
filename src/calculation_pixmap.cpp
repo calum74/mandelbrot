@@ -174,6 +174,11 @@ bool fractals::calculation_pixmap::maybe_fill_region(int x0, int y0, int x1,
   auto c01 = pixels(x0, y1);
   auto c11 = pixels(x1, y1);
 
+  // Another thread could still be calculating a corner. Filling the region with
+  // an estimated value would mark the finished pixels as unfinished.
+  if (c00.error > 0 || c10.error > 0 || c01.error > 0 || c11.error > 0)
+    return false;
+
   // If all 4 corners have the same colour, claim that the filled in colour is
   // accurate and does not need to be recalculated 1 means more speed 0 means
   // more accuracy

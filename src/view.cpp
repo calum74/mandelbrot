@@ -282,7 +282,15 @@ void fractals::view::animation_thread() {
           time_ratio < 1 ||
           (wait_for_calculation_to_complete && !calculation_completed);
 
-      if (still_animating) {
+      if (!still_animating && calculation_completed) {
+        values = current_calculation_values;
+        displayed_values_are_fully_evaluated =
+            previous_values_are_fully_evaluated = true;
+      } else {
+        // This includes the end of the animation if the calculation is still
+        // running. The next animation starts from these values, so if they were
+        // left at an earlier frame then the error would double with each zoom.
+        //
         // The new pixels can be shifted by a different amount, so move there
         // gradually to avoid a jump at the end.
         double progress =
@@ -297,17 +305,12 @@ void fractals::view::animation_thread() {
                    rendered_zoom_ratio);
         displayed_values_are_fully_evaluated =
             previous_values_are_fully_evaluated;
-      } else {
-        // Animation finished
-        if (calculation_completed) {
-          values = current_calculation_values;
-          displayed_values_are_fully_evaluated =
-              previous_values_are_fully_evaluated = true;
-        }
-        // Except in quality mode
-        listener->animation_finished(metrics); // Maybe start another animation
-        // else: Wait for the calculation to update the image
       }
+
+      // Except in quality mode. If the calculation is still running, then it
+      // updates the image later.
+      if (!still_animating)
+        listener->animation_finished(metrics); // Maybe start another animation
       listener->values_changed();
 
       paused_waiting_for_calculation = time_ratio >= 1 &&

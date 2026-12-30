@@ -479,6 +479,35 @@ public:
   }
 };
 
+struct paraboloid {
+  double x, y; // Where the gradient is 0
+  double curvature;
+};
+
+// Finds the position and size of the pattern in smooth_calculation, using a
+// least squares fit of its gradient
+paraboloid fit_paraboloid(const fractals::view_pixmap &v) {
+  double n = 0, sx = 0, sy = 0, sr = 0, sgx = 0, sgy = 0, sg = 0;
+  for (int y = 1; y < v.height() - 1; ++y)
+    for (int x = 1; x < v.width() - 1; ++x) {
+      double gx = (v(x + 1, y).value - v(x - 1, y).value) / 2;
+      double gy = (v(x, y + 1).value - v(x, y - 1).value) / 2;
+      if (std::isnan(gx) || std::isnan(gy))
+        continue;
+      ++n;
+      sx += x;
+      sy += y;
+      sr += double(x) * x + double(y) * y;
+      sgx += gx;
+      sgy += gy;
+      sg += gx * x + gy * y;
+    }
+  assert(n > 0);
+  double curvature =
+      (sg - (sgx * sx + sgy * sy) / n) / (sr - (sx * sx + sy * sy) / n);
+  return {(sx - sgx / curvature) / n, (sy - sgy / curvature) / n, curvature};
+}
+
 void test_animation() {
   constexpr int zoom_x = 63, zoom_y = 51;
   for (bool symmetry : {false, true}) {
@@ -511,34 +540,23 @@ void test_animation() {
     }
     auto shift1 = view.get_grid_shift();
 
-    // Find the displacement (in pixels) that best explains the difference
-    // between the frames. The last frame can be just
-    // before the end of the zoom, so also fit a scale around the fixed point.
-    double m[3][4] = {};
-    auto &a = listener.last_frame, &b = listener.final_frame;
-    for (int y = 1; y < height - 1; ++y)
-      for (int x = 1; x < width - 1; ++x) {
-        double gx = (b(x + 1, y).value - b(x - 1, y).value) / 2;
-        double gy = (b(x, y + 1).value - b(x, y - 1).value) / 2;
-        double t = a(x, y).value - b(x, y).value;
-        if (std::isnan(t))
-          continue;
-        double row[] = {gx, gy, gx * (x - zoom_x) + gy * (y - zoom_y), t};
-        for (int i = 0; i < 3; ++i)
-          for (int j = 0; j < 4; ++j)
-            m[i][j] += row[i] * row[j];
-      }
-    for (int i = 0; i < 3; ++i)
-      for (int k = 0; k < 3; ++k)
-        if (k != i) {
-          double f = m[k][i] / m[i][i];
-          for (int j = 0; j < 4; ++j)
-            m[k][j] -= f * m[i][j];
-        }
-    double jump = std::hypot(m[0][3] / m[0][0], m[1][3] / m[1][1]);
+    // Every frame of the zoom, including the final image, has the same fixed
+    // point. This isn't quite (zoom_x,zoom_y) because the grid also moves.
+    const double fixed_x = zoom_x + shift1.x - 2 * shift0.x;
+    const double fixed_y = zoom_y + shift1.y - 2 * shift0.y;
+
+    // The last frame can be some time before the end of the zoom, particularly
+    // on a slow machine. So find the scale between the frames, and then the
+    // displacement (in pixels) of the fixed point.
+    auto a = fit_paraboloid(listener.last_frame);
+    auto b = fit_paraboloid(listener.final_frame);
+    const double scale = std::sqrt(a.curvature / b.curvature);
+    double jump = std::hypot(b.x - fixed_x - scale * (a.x - fixed_x),
+                             b.y - fixed_y - scale * (a.y - fixed_y));
     std::cout << "Animation with symmetry " << symmetry << ": shift "
               << shift0.x << "," << shift0.y << " -> " << shift1.x << ","
-              << shift1.y << ", jump " << jump << " pixels" << std::endl;
+              << shift1.y << ", scale " << scale << ", jump " << jump
+              << " pixels" << std::endl;
     assert((std::hypot(shift1.x, shift1.y) > 0) == symmetry);
     assert(jump < 0.02);
   }
