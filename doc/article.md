@@ -467,7 +467,7 @@ A tile's children replace it on the stack, so the stack never has more than 3 ti
 
 ## Implementation
 
-The repo https://github.com/calum74/mandelbrot contains implementations in C++. These are used for "Deep Mandelbrot Explorer" (DMX) in the Apple App Store, as well as an open-source desktop application at https://github.com/calum74/mandelbrot-qt.
+The repo https://github.com/calum74/mandelbrot contains implementations in C++. These are used for "Mandelview" in the Apple App Store, as well as an open-source desktop application at https://github.com/calum74/mandelbrot-qt.
 
 The implementation needs high precision fixed point arithmetic, implemented in ..., and high exponent doubles, implemented in .... 
 
