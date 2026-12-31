@@ -179,6 +179,31 @@ namespace numbers
     return pow_impl<Order, C>::eval(c);
   }
 
+  // c^Order using only the first n parts of each number, see
+  // has_variable_precision.
+  template <int Order, typename R>
+    requires has_variable_precision<R>
+  std::complex<R> pow(const std::complex<R> &c, int n)
+  {
+    if constexpr (Order == 1)
+      return c;
+    else if constexpr (Order % 2 == 0)
+    {
+      const auto z = pow<Order / 2>(c, n);
+      const R &x = z.real(), &y = z.imag();
+      const R xy = multiply(x, y, n);
+      return {multiply(add(x, y, n), add(x, y, n, true), n), add(xy, xy, n)};
+    }
+    else
+    {
+      const auto z = pow<Order - 1>(c, n);
+      return {add(multiply(c.real(), z.real(), n),
+                  multiply(c.imag(), z.imag(), n), n, true),
+              add(multiply(c.imag(), z.real(), n),
+                  multiply(c.real(), z.imag(), n), n)};
+    }
+  }
+
   template <int N, int M>
   struct choose_impl
   {

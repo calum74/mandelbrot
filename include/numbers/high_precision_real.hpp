@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <type_traits>
 
 namespace numbers
 {
@@ -89,9 +90,14 @@ namespace numbers
 
     double to_double() const
     {
-      double value = part[0];
-      for (int i = 1; i < size(); ++i)
-        value += part[i] * std::pow(0.5, part_bits * i);
+      // Only the first 3 parts from the first one that isn't 0 can matter
+      int first = 0;
+      while (first < size() - 1 && !part[first])
+        ++first;
+      double value = 0;
+      for (int i = std::min(first + 2, size() - 1); i >= first; --i)
+        value = value * 0x1p-64 + part[i];
+      value = std::ldexp(value, -part_bits * first);
       return negative() ? -value : value;
     }
 
@@ -148,7 +154,8 @@ namespace numbers
     }
 
     template <int N>
-    int raw_cmp(const high_precision_real<N> &a, const high_precision_real<N> &b);
+    int raw_cmp(const high_precision_real<N> &a, const high_precision_real<N> &b,
+                int n = high_precision_real<N>::parts);
 
     template <int N>
     int cmp(const high_precision_real<N> &a, const high_precision_real<N> &b)
@@ -164,24 +171,28 @@ namespace numbers
 
     template <int N>
     void raw_add(const high_precision_real<N> &a, const high_precision_real<N> &b,
-                 high_precision_real<N> &result)
+                 high_precision_real<N> &result,
+                 int n = high_precision_real<N>::parts)
     {
       limb carry = 0;
-      for (int i = a.size() - 1; i >= 0; i--)
+      for (int i = n - 1; i >= 0; i--)
         result[i] = add_carry(a[i], b[i], carry);
     }
 
     // The result is truncated, and can be too small by a few units in the last
-    // part.
-    template <int N>
+    // part. Only uses the first n parts.
+    template <int N, typename Size = std::integral_constant<
+                         int, high_precision_real<N>::parts>>
     void raw_mul(const high_precision_real<N> &a, const high_precision_real<N> &b,
-                 high_precision_real<N> &result)
+                 high_precision_real<N> &result, Size size = {})
     {
-      constexpr int n = high_precision_real<N>::parts;
-      constexpr int k = high_mul_square_size(n);
+      constexpr int max = high_precision_real<N>::parts;
+      const int n = size;
+      const int k = high_mul_square_size(n);
 
       // Convert to least-significant first
-      limb x[n], y[n], product[2 * n], scratch[karatsuba_scratch_size(k) + 1];
+      limb x[max], y[max], product[2 * max],
+          scratch[karatsuba_scratch_size(high_mul_square_size(max)) + 1];
       for (int i = 0; i < n; ++i)
       {
         x[i] = a[n - 1 - i];
@@ -194,6 +205,24 @@ namespace numbers
       // The top limb is integer overflow.
       for (int i = 0; i < n; ++i)
         result[i] = product[2 * (n - 1) - i];
+    }
+
+    // The same, for a size that's only known at runtime. The smallest sizes are
+    // much faster if the compiler knows the size.
+    template <int Size, int N>
+    void raw_mul_variable(const high_precision_real<N> &a,
+                          const high_precision_real<N> &b,
+                          high_precision_real<N> &result, int n)
+    {
+      if constexpr (Size <= 6 && Size <= high_precision_real<N>::parts)
+      {
+        if (n == Size)
+          raw_mul(a, b, result, std::integral_constant<int, Size>{});
+        else
+          raw_mul_variable<Size + 1>(a, b, result, n);
+      }
+      else
+        raw_mul(a, b, result, n);
     }
 
     // a *= b, ignoring the sign. The integer part can overflow.
@@ -227,9 +256,10 @@ namespace numbers
     }
 
     template <int N>
-    int raw_cmp(const high_precision_real<N> &a, const high_precision_real<N> &b)
+    int raw_cmp(const high_precision_real<N> &a, const high_precision_real<N> &b,
+                int n)
     {
-      for (int i = 0; i < a.size(); ++i)
+      for (int i = 0; i < n; ++i)
       {
         if (a[i] < b[i])
           return -1;
@@ -241,10 +271,11 @@ namespace numbers
 
     template <int N>
     void raw_sub(const high_precision_real<N> &a, const high_precision_real<N> &b,
-                 high_precision_real<N> &result)
+                 high_precision_real<N> &result,
+                 int n = high_precision_real<N>::parts)
     {
       limb borrow = 0;
-      for (int i = a.size() - 1; i >= 0; i--)
+      for (int i = n - 1; i >= 0; i--)
         result[i] = sub_borrow(a[i], b[i], borrow);
     }
 
@@ -566,6 +597,64 @@ namespace numbers
     }
 
     return result;
+  }
+
+  /*
+    Arithmetic using only the first n parts of each number. The other parts of the
+    result are 0. This is for calculations that don't need all of the precision of
+    the type, because multiplication is quadratic.
+  */
+  template <int N>
+  high_precision_real<N> multiply(const high_precision_real<N> &a,
+                                  const high_precision_real<N> &b, int n)
+  {
+    high_precision_real<N> result;
+    detail::raw_mul_variable<3>(a, b, result, n);
+    result.negative() = a.negative() != b.negative() && !is_zero(result);
+    return result;
+  }
+
+  // a+b, or a-b if `subtract`
+  template <int N>
+  high_precision_real<N> add(const high_precision_real<N> &a,
+                             const high_precision_real<N> &b, int n,
+                             bool subtract = false)
+  {
+    high_precision_real<N> result;
+    const bool b_negative = b.negative() != subtract;
+    if (a.negative() == b_negative)
+    {
+      detail::raw_add(a, b, result, n);
+      result.negative() = b_negative && !is_zero(result);
+    }
+    else if (const int c = detail::raw_cmp(a, b, n); c < 0)
+    {
+      detail::raw_sub(b, a, result, n);
+      result.negative() = b_negative;
+    }
+    else if (c > 0)
+    {
+      detail::raw_sub(a, b, result, n);
+      result.negative() = a.negative();
+    }
+    return result;
+  }
+
+  // Whether to choose the precision of a calculation at runtime. Small types are
+  // so fast that it isn't worthwhile.
+  template <typename T>
+  constexpr bool has_variable_precision = false;
+
+  template <int N>
+  constexpr bool has_variable_precision<high_precision_real<N>> = N > 256;
+
+  // The number of parts needed for this many fractional bits
+  template <int N>
+  constexpr int parts_needed(const high_precision_real<N> &, int bits)
+  {
+    constexpr int part_bits = high_precision_real<N>::part_bits;
+    return std::clamp(1 + (bits + part_bits - 1) / part_bits, 3,
+                      high_precision_real<N>::parts);
   }
 
   template <int N>

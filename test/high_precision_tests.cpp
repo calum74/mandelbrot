@@ -255,7 +255,40 @@ template <int Parts> void test_square() {
   }
 }
 
+// Using only some of the parts is the same as using a smaller type
+template <int Used, int Parts> void test_variable_precision() {
+  using Small = real<Used>;
+  using Large = real<Parts>;
+  auto check = [](const Large &actual, const Small &expected) {
+    for (int i = 0; i < Parts; ++i)
+      assert(actual[i] == (i < Used ? expected[i] : 0));
+    assert(actual.negative() == expected.negative());
+  };
+  assert(numbers::parts_needed(Large{}, 64 * (Used - 1)) == Used);
+  assert(numbers::parts_needed(Large{}, 64 * (Used - 1) - 63) == Used);
+  assert(numbers::parts_needed(Large{}, 1000000) == Parts);
+  for (int i = 0; i < 1000; ++i) {
+    const auto a = make_random<64 * (Parts - 1)>(),
+               b = i % 10 ? make_random<64 * (Parts - 1)>() : a;
+    const Small x{a}, y{b};
+    check(multiply(a, b, Used), x * y);
+    check(add(a, b, Used), x + y);
+    check(add(a, b, Used, true), x - y);
+    const auto p = numbers::pow<3>(std::complex<Large>{a, b}, Used);
+    const auto q = numbers::pow<3>(std::complex<Small>{x, y});
+    check(p.real(), q.real());
+    check(p.imag(), q.imag());
+  }
+}
+
 int main() {
+  test_variable_precision<4, 11>();
+  test_variable_precision<6, 11>();
+  test_variable_precision<7, 11>();
+  test_variable_precision<11, 11>();
+  test_variable_precision<25, 65>();
+  test_variable_precision<52, 65>();
+
   test_square<3>();
   test_square<11>();
   test_square<65>();

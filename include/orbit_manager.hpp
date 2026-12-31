@@ -14,7 +14,8 @@ previous reference orbit if possible, and calculate a new one in the background.
 
 Orbits end when they reach their period, which is often long before the maximum
 number of iterations. The period depends on the radius of the view, so when
-zooming in, an orbit could need to be longer.
+zooming in, an orbit could need to be longer. It could also need to be more
+precise, because orbits are only as precise as they need to be.
 */
 template <complex OrbitType, complex DeltaType,
           IteratedOrbit HighPrecisionReferenceOrbit>
@@ -27,9 +28,11 @@ class orbit_manager {
   struct reference_orbit {
     reference_orbit(const HighPrecisionReferenceOrbit &init, int max_iterations,
                     const radius_type &radius, std::atomic<bool> &stop)
-        : delta{}, orbit{init, max_iterations, radius, stop} {}
+        : delta{}, parts{get_parts(init)},
+          orbit{init, max_iterations, radius, stop} {}
 
     DeltaType delta; // Relative to the center of the view
+    int parts;       // See with_precision()
     stored_type orbit;
   };
 
@@ -59,10 +62,12 @@ public:
     // Heuristically, the previous reference orbit is suitable if it
     // - is within the current view
     // - has escaped, is sufficiently long, or ends at its period
+    // - is sufficiently precise
     const bool reuse =
         latest && numbers::norm(latest->delta) <= numbers::norm(max_delta) &&
         (has_escaped(*latest) || latest->orbit.size() >= max_iterations ||
-         latest->orbit.is_period(radius));
+         latest->orbit.is_period(radius)) &&
+        latest->parts >= get_parts(with_precision(init, radius));
 
     if (!reuse) {
       auto reference = calculate(init, max_iterations, radius, stop);
@@ -119,6 +124,25 @@ private:
     }
   }
 
+  // Limits the precision of an orbit to what's needed by a view
+  static HighPrecisionReferenceOrbit
+  with_precision(HighPrecisionReferenceOrbit orbit, const radius_type &radius) {
+    // At least as many as numbers::valid_precision(). They are needed for the
+    // position of each pixel, and because errors accumulate.
+    constexpr int extra_bits = 100;
+    if constexpr (requires { orbit.set_precision(0); })
+      orbit.set_precision(extra_bits - numbers::normalize(radius).exponent());
+    return orbit;
+  }
+
+  // The size of the numbers, or 0 if it can't be changed
+  static int get_parts(const HighPrecisionReferenceOrbit &orbit) {
+    if constexpr (requires { orbit.get_parts(); })
+      return orbit.get_parts();
+    else
+      return 0;
+  }
+
   // An upper bound on |c|, that can't underflow
   static auto magnitude(const DeltaType &c) {
     auto abs = [](const auto &x) { return x < decltype(x)(0) ? -x : x; };
@@ -133,8 +157,8 @@ private:
   static reference_ptr calculate(const HighPrecisionReferenceOrbit &init,
                                  int max_iterations, const radius_type &radius,
                                  std::atomic<bool> &stop) {
-    return std::make_shared<reference_orbit>(init, max_iterations, radius,
-                                             stop);
+    return std::make_shared<reference_orbit>(with_precision(init, radius),
+                                             max_iterations, radius, stop);
   }
 
   // Runs in the background
@@ -156,11 +180,17 @@ private:
     // reuse it in the next view, even if that has more iterations or is smaller.
     // The current view doesn't need this, so do it last. Extend a copy because
     // this isn't threadsafe.
+    const radius_type next_radius = radius * radius_type(1.0 / 16);
+    if (latest->parts < get_parts(with_precision(init, next_radius))) {
+      auto reference = calculate(init, max_iterations, next_radius, stop_thread);
+      if (!stop_thread)
+        latest = std::move(reference);
+      return;
+    }
     if (has_escaped(*latest))
       return;
     auto longer = std::make_shared<reference_orbit>(*latest);
-    longer->orbit.extend(max_iterations * 2, radius * radius_type(1.0 / 16),
-                         stop_thread);
+    longer->orbit.extend(max_iterations * 2, next_radius, stop_thread);
     if (!stop_thread)
       latest = std::move(longer);
   }

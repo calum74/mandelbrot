@@ -99,19 +99,16 @@ void test_period() {
 }
 
 // Zooms in and out, and compares each view with a new calculation. The period
-// is different each time.
-void test_zoom(bool wait) {
+// is different each time, and so is the precision in deep views.
+void test_zoom(bool wait, const char *re, const char *im, const char *iterations,
+               std::initializer_list<const char *> radii) {
   constexpr int width = 40, height = 30;
-  bookmark b = {{"Re", "-0.6548304298114485"},
-                {"Im", "-0.4475114080765616"},
-                {"Radius", "1e-2"},
-                {"Iterations", "9904"}};
+  bookmark b = {
+      {"Re", re}, {"Im", im}, {"Radius", "1"}, {"Iterations", iterations}};
   std::atomic<bool> stop = false;
   auto factory = mandelbrot_fractal.create();
   int wrong = 0, total = 0;
-  for (const char *radius :
-       {"1e-2", "5e-3", "2e-3", "1e-4", "3e-5", "2e-5", "1e-8", "5e-9", "1e-12",
-        "3e-13", "2e-13", "4e-13", "1e-6", "1e-1", "2e-13"}) {
+  for (const char *radius : radii) {
     b["Radius"] = radius;
     const auto coords = get_coords(b);
     auto expected = mandelbrot_fractal.create()->create(coords, width, height,
@@ -129,6 +126,30 @@ void test_zoom(bool wait) {
   std::cout << "Zooming: " << wrong << " of " << total << " are different\n";
   // A few points are sensitive to rounding
   assert(wrong < total / 100);
+}
+
+void test_zooms() {
+  for (bool wait : {true, false}) {
+    test_zoom(wait, "-0.6548304298114485", "-0.4475114080765616", "9904",
+              {"1e-2", "5e-3", "2e-3", "1e-4", "3e-5", "2e-5", "1e-8", "5e-9",
+               "1e-12", "3e-13", "2e-13", "4e-13", "1e-6", "1e-1", "2e-13"});
+    test_zoom(wait,
+              "-1.245143131329696599259544624206476577329575419746507238970"
+             "591624862959572575650689115248762591762024199270456769960577"
+             "697270072013869398316213560319781924817479491530706971756361"
+             "760852707285072708416076180250574818690265686419900253961794"
+             "5659707437",
+              "0.1129464004197518541367550032226550694977975346933988199521"
+             "598713058541973777668228286532272837734048322153526980300455"
+             "893618060035258134054618777734585815998551253164356648501435"
+             "374955980721073644058570062329246582145844800427365081863202"
+             "251125455",
+              "20000",
+              {"1e-60", "3e-61", "1e-62", "1e-70", "2e-75", "1e-79", "9e-80",
+               "1e-100", "1e-130", "1e-159", "1e-165", "1e-166", "1e-200",
+               "1e-230", "1e-240", "6e-244", "1e-243", "1e-239", "1e-170",
+               "1e-90"});
+  }
 }
 
 // The same, for the entire calculation
@@ -241,8 +262,7 @@ int main() {
   test_views(true);
   test_views(false);
   test_period();
-  test_zoom(true);
-  test_zoom(false);
+  test_zooms();
   test_cancelled_calculation();
   test_converging_orbits();
   test_initial_views();

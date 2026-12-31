@@ -49,21 +49,46 @@ public:
   using value_type = T;
   using calculation = C;
 
+  // The precision can be chosen at runtime. Otherwise it's ignored.
+  static constexpr bool variable_precision =
+      numbers::has_variable_precision<typename T::value_type> &&
+      requires(T t) { C::step(t, t, 1); };
+
   basic_orbit(value_type c = value_type{}) : c{c}, z{} {}
+
+  // Limits the calculation to this number of fractional bits, rounded up
+  void set_precision(int bits) {
+    if constexpr (variable_precision)
+      parts = parts_needed(c.real(), bits);
+  }
+
+  // The size of the numbers, or 0 if it can't be changed
+  int get_parts() const { return parts; }
 
   void reset() { z = 0; }
 
   const value_type &operator*() const { return z; }
 
   basic_orbit &operator++() {
-    z = calculation::step(z, c);
+    if constexpr (variable_precision)
+      z = calculation::step(z, c, parts);
+    else
+      z = calculation::step(z, c);
     return *this;
   }
 
   value_type distance() const { return z-c; }
 
 private:
+  static constexpr int max_parts() {
+    if constexpr (variable_precision)
+      return T::value_type::parts;
+    else
+      return 0;
+  }
+
   value_type c, z;
+  int parts = max_parts();
 };
 
 template <Calculation C, complex T>

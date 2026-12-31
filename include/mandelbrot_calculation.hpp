@@ -138,6 +138,14 @@ template <int N> struct mandelbrot_calculation {
     return pow<N>(z) + c;
   }
 
+  // The same, using only the first n parts of each number
+  template <complex C>
+    requires has_variable_precision<typename C::value_type>
+  static C step(const C &z, const C &c, int n) {
+    const C p = pow<N>(z, n);
+    return {add(p.real(), c.real(), n), add(p.imag(), c.imag(), n)};
+  }
+
   // When performing perturbations (for higher precision), here is the general
   // formula for evaluating the epsilon (dz)
   template <complex OrbitType, complex DeltaType>
