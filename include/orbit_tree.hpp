@@ -272,6 +272,10 @@ public:
         ref_y{ref_y}, offset{offset}, max_iterations{max_iterations}, options{options} {
     const double cos = numbers::number_cast<double>(plane.cos),
                  sin = numbers::number_cast<double>(plane.sin);
+    // Stops at the first value that isn't real, which is usually immediately
+    real_reference =
+        std::all_of(reference.data(), reference.data() + reference.size(),
+                    [](const C &z) { return z.imag() == 0; });
     column = {cos, sin};
     row = numbers::number_cast<double>(plane.dy / plane.dx) *
           std::complex<double>{-sin, cos};
@@ -345,6 +349,7 @@ private:
   std::complex<double> column, row; // The direction of the pixels
   int max_iterations;
   orbit_tree_options options;
+  bool real_reference; // Whether the reference orbit is on the real axis
 
   // The distance of a point from the reference, given a distance in pixels
   std::complex<double> direction(const std::complex<double> &pixels) const {
@@ -759,14 +764,20 @@ private:
       const auto u =
           tree.direction(position - t.area.center()) / t.radius;
       const auto [distance, slope] = t.current.series.evaluate(u);
+      const auto delta = tree.get_delta(position);
+      auto epsilon = numbers::normalize(t.current.epsilon + distance);
+      // The orbit of a real number stays on the real axis, but the imaginary
+      // parts of the tile and the series don't cancel exactly. This matters
+      // because points next to the axis can escape when those on it don't.
+      if (tree.real_reference && delta.imag() == delta_real(0))
+        epsilon = DeltaType{epsilon.real(), delta_real(0)};
       const delta_real scale(1 / t.radius);
       orbit_derivative<DeltaType> derivative(
           tree.pixel_size,
           numbers::normalize(
               DeltaType{slope.real() * scale, slope.imag() * scale}));
       perturbation_orbit<C, DeltaType, ReferenceOrbit> z{
-          tree.reference, tree.get_delta(position), t.current.n, t.current.j,
-          numbers::normalize(t.current.epsilon + distance)};
+          tree.reference, delta, t.current.n, t.current.j, epsilon};
       ++statistics.pixels;
       if (tree.options.batch_pixels > 0) {
         const auto epsilon = numbers::number_cast<C>(z.epsilon);

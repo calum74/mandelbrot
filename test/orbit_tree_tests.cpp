@@ -109,6 +109,25 @@ void test_batches() {
   options = defaults;
 }
 
+// All real numbers in [-2, 0.25] are in the set, although there are points next
+// to most of them that aren't.
+void test_real_axis() {
+  constexpr int w = 320, h = 240;
+  constexpr double radius = 1.25;
+  std::atomic<bool> stop = false;
+  auto factory = fractals::orbit_tree_fractal(2)->create();
+  auto axis = view("Real axis", "-0.5", "0", "1.25", "1000");
+  auto calculation = factory->create(get_coords(axis), w, h, stop);
+  int wrong = 0;
+  for (int x = 0; x < w; ++x) {
+    const double re = -0.5 + (x - w / 2) * radius / (h / 2);
+    if (re > -1.99 && re < 0.24)
+      wrong += calculation->calculate_slope(x, h / 2).value != 0;
+  }
+  std::cout << "Real axis: " << wrong << " wrong\n";
+  assert(wrong == 0);
+}
+
 class test_listener : public fractals::view_listener {
 public:
   std::atomic<int> started = 0, finished = 0;
@@ -199,6 +218,7 @@ int main() {
            "3.426e-20", "12292");
   assert(compare(2, mandelbrot_fractal, whole, 150, 100) < 0.01);
   test_batches();
+  test_real_axis();
   assert(compare(2, mandelbrot_fractal, mech, 150, 100) < 0.02);
   assert(compare(2, mandelbrot_fractal, mech, 70, 100, 0.5) < 0.02);
   // Tiny and thin images
