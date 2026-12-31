@@ -340,6 +340,14 @@ private:
 
   static constexpr bool extended = !std::same_as<DeltaType, C>;
 
+  // The range where a double can be used, given the bound of a series. The gap
+  // avoids switching back and forth.
+  static constexpr double min_large = 0x1p-800, min_double = 0x1p-850;
+
+  static bool is_large(const auto &bound) {
+    return numbers::number_cast<double>(bound) > min_large;
+  }
+
   const ReferenceOrbit &reference;
   const bilinear_table &table;
   int width, height;
@@ -431,10 +439,23 @@ private:
     child.current.n = parent.current.n;
     child.current.j = parent.current.j;
     // Theorem 2
-    child.current.epsilon = numbers::normalize(
-        parent.current.epsilon + parent.current.series.evaluate(shift).first);
-    child.current.series = parent.current.series.translate(
-        shift, child.radius / parent.radius);
+    auto translate = [&](const auto &series) {
+      child.current.epsilon = numbers::normalize(
+          parent.current.epsilon +
+          numbers::number_cast<DeltaType>(series.evaluate(shift).first));
+      child.current.series =
+          series.translate(shift, child.radius / parent.radius)
+              .template cast<delta_real>();
+    };
+    const auto &series = parent.current.series;
+    if constexpr (extended) {
+      // This is much faster
+      if (is_large(series.bound())) {
+        translate(series.template cast<double>());
+        return child;
+      }
+    }
+    translate(series);
     return child;
   }
 
@@ -543,8 +564,7 @@ private:
         if (pixels > tree.options.max_pixels)
           split(t);
         else
-          for_each_pixel(t,
-                         [&](int x, int y) { calculate_pixel(t, x, y); });
+          calculate_pixels(t);
       }
     }
 
@@ -598,14 +618,6 @@ private:
         }
       } else
         return iterate(t, t.current, detector);
-    }
-
-    // The range where a double can be used. The gap avoids switching back and
-    // forth.
-    static constexpr double min_large = 0x1p-800, min_double = 0x1p-850;
-
-    static bool is_large(const auto &bound) {
-      return numbers::number_cast<double>(bound) > min_large;
     }
 
     // `s` is always accurate when this returns
@@ -756,6 +768,37 @@ private:
             pixel(x, y);
       if (!points.empty())
         fn(std::span<const fractals::calculated_point>(points));
+    }
+
+    void calculate_pixels(const tile &t) {
+      if constexpr (extended) {
+        // The usual calculation is much slower, because nearly every operation
+        // needs to be normalized. A real pixel is a special case, which needs its
+        // exact position.
+        if (tree.options.batch_pixels > 0 && !tree.real_reference &&
+            is_large(t.current.series.bound())) {
+          const auto series = t.current.series.template cast<double>();
+          const auto epsilon = numbers::number_cast<C>(t.current.epsilon);
+          // These can underflow, but only if they are too small to matter
+          const auto delta = numbers::number_cast<C>(t.delta);
+          const double pixel_size =
+              numbers::number_cast<double>(tree.pixel_size);
+          for_each_pixel(t, [&](int x, int y) {
+            const auto offset = tree.direction(
+                std::complex<double>{double(x), double(y)} - t.area.center());
+            const auto [distance, slope] = series.evaluate(offset / t.radius);
+            const C e = epsilon + distance;
+            if (!(magnitude_bound(e) > batch_type::min_start))
+              return calculate_pixel(t, x, y);
+            ++statistics.pixels;
+            batch.push_back({x, y, t.current.n, t.current.j, e,
+                             delta + offset * pixel_size, slope / t.radius,
+                             t.current.n});
+          });
+          return;
+        }
+      }
+      for_each_pixel(t, [&](int x, int y) { calculate_pixel(t, x, y); });
     }
 
     // Calculates a pixel, or adds it to `batch`
