@@ -439,6 +439,8 @@ as in the proof of Theorem 1. So $g^p$ maps the disc $|z - \zeta_0| \le q_0$ to 
 
 The search for $p$ is only a guess, but this doesn't matter, because nothing is assumed to be inside the set without satisfying Theorem 8. A good choice for the radius is $q_0 = 4(|\zeta_p - \zeta_0| + |\zeta'|r)/(1 - |\lambda|)$, where $\zeta'$ is the derivative of $\zeta_p$ with respect to $c$, given by $\zeta'_0 = 0$ and $\zeta'_{i+1} = N\zeta_i^{N-1}\zeta'_i + 1$. If there is a cycle but the theorem doesn't apply, then split the tile, because parts of it could be outside.
 
+In deep views, nearly all iterations are skipped using bilinear approximation, and calculating a whole cycle could take longer than skipping to the end. So for single points, use the same steps to find $\lambda$ and $q_p$: a step multiplies $\lambda$ by $A$, and $q$ by $|A|$. It must be valid for the entire disc, and we add a bound on its error to $q$. The bound isn't completely rigorous, because it assumes that the terms of $B$ don't mostly cancel.
+
 ### The algorithm
 
 1. Calculate the reference orbit using high precision, and optionally the table of steps (12).

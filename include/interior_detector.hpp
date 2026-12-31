@@ -21,11 +21,16 @@
   This doesn't trade accuracy for speed: if there's no proof, we carry on
   iterating as normal.
 
+  When the reference orbit has a bilinear_table, single points use it to skip
+  iterations in steps 2 and 3, which add a bound on its error. Otherwise, in deep
+  views, it could take longer to look for a cycle than to skip to the end.
+
   This also works for all of the points in a small disc around c, by finding a
   disc that all of them map into itself.
 */
 
 #pragma once
+#include "bilinear_table.hpp"
 #include "numbers/complex_number.hpp"
 
 #include <algorithm>
@@ -144,14 +149,27 @@ private:
   bool is_interior_slow(const Orbit &orbit, double norm) {
     const value_type z = *orbit;
 
+    // If most of the orbit is skipped, then a cycle passes so close to 0 that the
+    // orbit goes back to the start of its reference. Don't search anywhere else,
+    // because most of it only looks like a cycle. Checking a cycle is quick, so
+    // don't wait for it to settle down as much as usual.
+    double difference = max_difference;
+    bool can_search = true;
+    if constexpr (requires { orbit.reference_iteration(); })
+      if (get_table(orbit)) {
+        can_search = orbit.reference_iteration() == 0;
+        difference = 0.5;
+      }
+
     if (resume == never &&
         smallest_norm < std::numeric_limits<double>::infinity() &&
-        numbers::norm(z - smallest) <= max_difference * max_difference * norm) {
+        numbers::norm(z - smallest) <= difference * difference * norm) {
       const int period = orbit.iteration() - smallest_iteration;
       // Limit the time wasted on points that turn out to be outside
-      const long long allowed =
-          start + skipped + 4 * (iterations_checked + 2LL * period);
-      if (orbit.iteration() < allowed)
+      const long long allowed = search_allowed(orbit, period);
+      if (!can_search)
+        pause(0, orbit.iteration(), false); // For as short as possible
+      else if (orbit.iteration() < allowed)
         pause(allowed, orbit.iteration(), false);
       else if (has_attracting_cycle(orbit, period))
         return true;
@@ -172,6 +190,46 @@ private:
     return false;
   }
 
+  // The table to use for skipping iterations when looking for a cycle, or null.
+  // Only use it if most of the orbit has been skipped, because otherwise it makes
+  // little difference. It isn't used for a disc of points, because it's harder to
+  // find a bound on the error.
+  template <typename Orbit>
+  const bilinear_table *get_table(const Orbit &orbit) const {
+    if constexpr (requires { orbit.reference->get_bilinear_table(); })
+      if (delta_radius == 0 && 2 * skipped > orbit.iteration() - start)
+        return &orbit.reference->get_bilinear_table();
+    return nullptr;
+  }
+
+  // When there have been enough iterations to be allowed to check a period
+  template <typename Orbit>
+  long long search_allowed(const Orbit &orbit, int period) const {
+    const long long total = orbit.iteration() - start,
+                    calculated = total - skipped;
+    if (!get_table(orbit))
+      return start + skipped + 4 * (iterations_checked + 2LL * period);
+    // The search will be able to skip a similar proportion of its iterations
+    const double skip_ratio = double(total) / std::max(double(calculated), 1.0);
+    return start + 8LL * period +
+           static_cast<long long>(4 * iterations_checked * skip_ratio);
+  }
+
+  /*
+    A bound on the error of a step from the bilinear_table, for all orbits within
+    r of `orbit`, if the step is valid for all of them. Each iteration neglects
+    (Power-1)/2.e/z of the linear terms, which is at most half of the tolerance.
+    The rest is a margin for the terms of B, which don't all have the same
+    direction. This isn't completely rigorous, because they could mostly cancel.
+  */
+  template <typename Orbit>
+  static double step_error(const bilinear_step &step, int length,
+                           const Orbit &orbit, double r) {
+    return 4 * bilinear_table::default_tolerance * length *
+           (std::abs(step.A) * (magnitude_bound(orbit.epsilon) + r) +
+            std::abs(step.B) * magnitude_bound(orbit.get_delta()));
+  }
+
   // Looks for an attracting cycle close to the current value of the orbit
   template <typename Orbit>
   bool has_attracting_cycle(Orbit orbit, int period) {
@@ -179,20 +237,38 @@ private:
     // Relative to z. This is much larger than any rounding errors.
     constexpr double precision = 1e-9;
 
+    const bilinear_table *const table = get_table(orbit);
+
     double previous_step = std::numeric_limits<double>::infinity();
     for (int i = 0; i < max_steps; ++i) {
       const value_type z0 = *orbit;
       value_type derivative = 1;
       // How much *z changes with c
       value_type drift = 0;
+      // The error from using the table
+      double error = 0;
       auto z = orbit;
-      for (int n = 0; n < period; ++n, ++z) {
+      int steps = 0;
+      for (int n = 0, length; n < period; n += length, ++steps) {
+        if (table)
+          if (auto *step = table->lookup(
+                  z.reference_iteration(), magnitude_bound(z.epsilon),
+                  magnitude_bound(z.get_delta()), period - n, length)) {
+            derivative *= step->A;
+            error = error * std::abs(step->A) + step_error(*step, length, z, 0);
+            z.skip(*step, length);
+            continue;
+          }
+        length = 1;
         const value_type a = double(Power) * numbers::pow<Power - 1>(*z);
         derivative *= a;
         if (delta_radius > 0)
           drift = a * drift + 1.0;
+        if (table)
+          error *= std::abs(a);
+        ++z;
       }
-      iterations_checked += period;
+      iterations_checked += steps;
 
       // If the orbit was approaching an attracting cycle, then the derivative
       // would usually be small already. Otherwise, try again later.
@@ -209,10 +285,12 @@ private:
         if (!(d < 1 - 1e-6))
           return false;
         cycle = true;
-        iterations_checked += period;
+        iterations_checked += steps;
         return maps_into_itself(
-            orbit, period, std::abs(distance), delta_radius,
-            std::max(4 * (std::abs(distance) + std::abs(drift) * delta_radius) /
+            orbit, period, table, std::abs(distance), delta_radius,
+            std::max(4 *
+                         (std::abs(distance) + error +
+                          std::abs(drift) * delta_radius) /
                          (1 - d),
                      precision * std::abs(z0)));
       }
@@ -228,14 +306,27 @@ private:
 
   // Whether a disc around the current value maps into itself after one period.
   // `distance` is how far its center moves. This applies to every c within
-  // `delta_radius`.
+  // `delta_radius`. `table` can be null.
   template <typename Orbit>
-  static bool maps_into_itself(Orbit z, int period, double distance,
-                               double delta_radius, double radius) {
+  static bool maps_into_itself(Orbit z, int period, const bilinear_table *table,
+                               double distance, double delta_radius,
+                               double radius) {
     // If |e| <= r then |(z+e)^n - z^n| <= (|z|+r)^n - |z|^n, and moving c adds
     // up to delta_radius.
     double r = radius;
-    for (int i = 0; i < period; ++i, ++z) {
+    for (int i = 0, length; i < period; i += length) {
+      if (table)
+        // Only valid if it applies to the entire disc
+        if (auto *step = table->lookup(
+                z.reference_iteration(), magnitude_bound(z.epsilon) + r,
+                magnitude_bound(z.get_delta()), period - i, length)) {
+          r = std::abs(step->A) * r + step_error(*step, length, z, r);
+          if (!(r < 1))
+            return false;
+          z.skip(*step, length);
+          continue;
+        }
+      length = 1;
       const double a = std::abs(*z), b = a + r;
       // The sum of a^j.b^(n-1-j), which avoids subtracting similar numbers
       double sum = 1, a_j = 1;
@@ -246,6 +337,7 @@ private:
       r = r * sum + delta_radius;
       if (!(r < 1))
         return false;
+      ++z;
     }
     return distance + r <= radius;
   }

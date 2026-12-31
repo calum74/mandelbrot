@@ -1,6 +1,7 @@
 // Tests skipping iterations using bilinear approximation.
 
 #include "bilinear_table.hpp"
+#include "bookmarks.hpp"
 #include "orbit.hpp"
 
 #undef NDEBUG
@@ -102,6 +103,70 @@ void test_interior(C c, bool expect_interior) {
   assert(std::chrono::steady_clock::now() - start < 1s);
 }
 
+// In deep views, nearly all iterations are skipped, so points inside a minibrot
+// need to be detected without calculating all of the iterations in a cycle.
+void test_deep_interior() {
+  using Real = numbers::high_precision_real<1024>;
+  constexpr int max_iterations = 1000000000, width = 80, height = 60;
+  constexpr double radius = 5.375e-244, pixel = 2 * radius / height;
+  bookmark b = {
+      {"Re", "-1.245143131329696599259544624206476577329575419746507238970"
+                "591624862959572575650689115248762591762024199270456769960577"
+                "697270072013869398316213560319781924817479491530706971756361"
+                "760852707285072708416076180250574818690265686419900253961794"
+                "5659707437"},
+      {"Im", "0.1129464004197518541367550032226550694977975346933988199521"
+                "598713058541973777668228286532272837734048322153526980300455"
+                "893618060035258134054618777734585815998551253164356648501435"
+                "374955980721073644058570062329246582145844800427365081863202"
+                "251125455"},
+      {"Radius", "5.375e-244"},
+      {"Iterations", "1000000000"}};
+  const auto coords = get_coords(b);
+  std::atomic<bool> stop = false;
+  // The period of the minibrot is 2739
+  const mandelbrot::stored_bilinear_orbit<
+      C, mandelbrot::basic_orbit<std::complex<Real>,
+                                 mandelbrot::mandelbrot_calculation<2>>>
+      reference{std::complex<Real>{numbers::number_cast<Real>(coords.x),
+                                   numbers::number_cast<Real>(coords.y)},
+                max_iterations, 2 * radius, stop};
+  assert(reference.size() == 2740);
+  const auto &table = reference.get_bilinear_table();
+
+  int inside = 0;
+  auto time = 0ns;
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      const C delta{(x - width / 2) * pixel, (y - height / 2) * pixel};
+      auto z = mandelbrot::make_perturbation_orbit<C>(reference, delta);
+      const auto start = std::chrono::steady_clock::now();
+      const bool escaped = mandelbrot::iterate_until_escaped(
+          z, max_iterations, 65536.0, &table);
+      time += std::chrono::steady_clock::now() - start;
+      if (escaped)
+        continue;
+      ++inside;
+      // Check that it doesn't escape, without looking for a cycle
+      auto w = mandelbrot::make_perturbation_orbit<C>(reference, delta);
+      while (w.iteration() < 3000000) {
+        assert(!mandelbrot::escaped(*w));
+        int length;
+        if (auto *step = table.lookup(
+                w.reference_iteration(), mandelbrot::magnitude_bound(w.epsilon),
+                mandelbrot::magnitude_bound(delta), 3000000, length))
+          w.skip(*step, length);
+        else
+          ++w;
+      }
+    }
+  std::cout << inside << " points are inside, which took "
+            << std::chrono::duration<double>(time).count() << "s\n";
+  assert(inside > 50);
+  // Calculating every iteration, even using the table, would take much longer
+  assert(time < 5s);
+}
+
 // When the reference orbit is extremely close to 0, it's too small for a double
 // but can still be much larger than epsilon.
 void test_small_values() {
@@ -158,6 +223,7 @@ int main() {
   test_interior({-0.1225611668766536, 0.7448617666197442}, true);
   test_interior({-0.7499, 0.0001}, true);
   test_interior({-1.7548776662466927, 0.001}, true);
+  test_deep_interior();
   test_interior({-0.75, 0.0001}, false);
   test_interior({0.2500001, 0}, false);
 }

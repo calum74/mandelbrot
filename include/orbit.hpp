@@ -328,8 +328,10 @@ public:
     about as far from the reference as it is from 0.
   */
   bool is_period(const real &radius) const {
+    // The square of a small double would underflow
+    const real r = numbers::normalize(radius);
     return numbers::norm(last_value()) <
-           real(4) * radius * radius * numbers::norm(derivative);
+           real(4) * r * r * numbers::norm(derivative);
   }
 
 private:
