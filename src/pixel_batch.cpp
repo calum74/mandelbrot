@@ -93,6 +93,47 @@ int mandelbrot::pixel_lanes<N, Extended>::iterate(int limit) {
   }
 }
 
+template <int N, bool Extended>
+int mandelbrot::pixel_lanes<N, Extended>::iterate_directly(int limit) {
+  for (int steps = 1;; ++steps) {
+    old_er = er;
+    old_ei = ei;
+    old_vr = vr;
+    old_vi = vi;
+
+    for (int i = 0; i < Lanes; ++i) {
+      const double x = er[i], y = ei[i];
+      double px = x, py = y; // z^(N-1)
+      for (int k = 2; k < N; ++k) {
+        const double qx = px * x - py * y;
+        py = px * y + py * x;
+        px = qx;
+      }
+      const double vx = vr[i], vy = vi[i];
+      vr[i] = N * (px * vx - py * vy) + pixel_size;
+      vi[i] = N * (px * vy + py * vx);
+      const double zx = px * x - py * y + cr[i], zy = px * y + py * x + ci[i];
+      er[i] = zx;
+      ei[i] = zy;
+      norms[i] = zx * zx + zy * zy;
+    }
+
+    std::int64_t any = 0;
+    for (int i = 0; i < Lanes; ++i) {
+      const std::int64_t unusual = to_mask(norms[i] > max_norm) |
+                                   to_mask(norms[i] <= thresholds[i]) |
+                                   to_mask(norms[i] < 1e-280);
+      event[i] = unusual & alive[i];
+      any |= event[i];
+    }
+    if (any || steps >= limit) {
+      zr = er;
+      zi = ei;
+      return steps;
+    }
+  }
+}
+
 template struct mandelbrot::pixel_lanes<2, false>;
 template struct mandelbrot::pixel_lanes<2, true>;
 template struct mandelbrot::pixel_lanes<3, false>;

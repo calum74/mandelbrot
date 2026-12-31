@@ -218,6 +218,12 @@ struct orbit_tree_options {
   // calculate them one at a time.
   int batch_pixels = 512;
 
+  // If pixels are at least this far apart, then don't use perturbation in
+  // batches, see pixel_batch. This is still faster for smaller pixels, but would
+  // be less accurate. In these views, the reference orbit uses a double anyway,
+  // so nothing is lost.
+  double min_direct_pixel = 0x1p-33;
+
   // 0 means to use all of the cores
   int threads = 0;
 };
@@ -869,7 +875,8 @@ private:
       points.clear();
       batch_type calculation(tree.reference,
                              numbers::number_cast<double>(tree.pixel_size),
-                             tree.max_iterations, max_norm);
+                             tree.max_iterations, max_norm,
+                             tree.options.min_direct_pixel);
       using outcome = typename batch_type::outcome;
       calculation.calculate(
           batch, stop, [&](const batch_pixel &p, const C &z, outcome result) {

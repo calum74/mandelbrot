@@ -10,6 +10,13 @@
   loops that the compiler can vectorize. Everything else is rare, so is handled
   one lane at a time: escaping, looking for cycles, and using the
   bilinear_table.
+
+  In shallow views, a double is accurate enough without using perturbation. It's
+  much faster to calculate z -> z^N + c, which doesn't need to load the reference
+  orbit, or test whether to go back to its start. The state of a lane is still
+  valid as a perturbation from the start of the reference orbit, where Z=0, so
+  everything else is the same. The bilinear_table can't be used, but doesn't make
+  much difference in these views.
 */
 
 #pragma once
@@ -68,9 +75,15 @@ template <int N, bool Extended> struct pixel_lanes {
   // Before the last iteration
   alignas(64) array old_er, old_ei, old_vr, old_vi;
   alignas(64) mask j, old_j, alive, event;
+  // The position of the pixel. Only used by iterate_directly().
+  alignas(64) array cr, ci;
 
   // Performs iterations until something needs to be checked. Returns how many.
   int iterate(int limit);
+
+  // The same, without using the reference orbit. Every lane must be at its start,
+  // so epsilon is z.
+  int iterate_directly(int limit);
 };
 
 /*
@@ -90,12 +103,15 @@ class pixel_batch : pixel_lanes<ReferenceOrbit::calculation::order, Extended> {
 
   using base = pixel_lanes<N, Extended>;
   using base::alive;
+  using base::ci;
+  using base::cr;
   using base::di;
   using base::dr;
   using base::ei;
   using base::er;
   using base::event;
   using base::iterate;
+  using base::iterate_directly;
   using base::j;
   using base::last;
   using base::linear_norm;
@@ -121,10 +137,14 @@ public:
   // The smallest epsilon that a pixel can start with
   static constexpr double min_start = 0x1p-800;
 
+  // Pixels are calculated without perturbation if they are at least
+  // `min_direct_pixel` apart
   pixel_batch(const ReferenceOrbit &reference, double pixel_size,
-              int max_iterations, double max_norm)
+              int max_iterations, double max_norm, double min_direct_pixel)
       : reference{reference}, table{reference.get_bilinear_table()},
-        max_iterations{max_iterations} {
+        max_iterations{max_iterations},
+        direct{!Extended && pixel_size >= min_direct_pixel &&
+               reference.size() > 1} {
     this->values = reference.data();
     this->last = static_cast<std::int64_t>(reference.size()) - 1;
     this->pixel_size = pixel_size;
@@ -184,7 +204,7 @@ public:
         if (alive[i])
           limit = std::min(limit,
                            lanes[i].detector->window_end() - lanes[i].pixel.n);
-      const int steps = iterate(limit);
+      const int steps = direct ? iterate_directly(limit) : iterate(limit);
       for (int i = 0; i < Lanes; ++i)
         lanes[i].pixel.n += steps;
       for (int i = 0; i < Lanes; ++i)
@@ -208,6 +228,7 @@ private:
   const ReferenceOrbit &reference;
   const bilinear_table &table;
   const int max_iterations;
+  const bool direct; // Whether to use iterate_directly()
 
   struct lane {
     batch_pixel pixel; // Only x, y, n, start and delta are up to date
@@ -220,7 +241,14 @@ private:
     dr[i] = p.delta.real();
     di[i] = p.delta.imag();
     thresholds[i] = std::numeric_limits<double>::infinity();
-    move(i, p.n, p.j, p.epsilon, p.derivative);
+    if (direct) {
+      // The first value of the reference orbit is its position
+      const C c = values[1] + p.delta;
+      cr[i] = c.real();
+      ci[i] = c.imag();
+      move(i, p.n, 0, values[p.j] + p.epsilon, p.derivative);
+    } else
+      move(i, p.n, p.j, p.epsilon, p.derivative);
   }
 
   // Moves a lane to a different position
@@ -259,7 +287,7 @@ private:
     while (true) {
       if (underflows(i) && p.n > p.start) {
         // Go back to before it was inaccurate. n is the same if it's a new
-        // pixel.
+        // pixel. iterate_directly() is always accurate, and doesn't change j.
         if (old_j[i] != j[i])
           move(i, p.n - 1, static_cast<int>(old_j[i]), {old_er[i], old_ei[i]},
                {old_vr[i], old_vi[i]});

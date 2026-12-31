@@ -10,7 +10,7 @@
 //   samples=0       How many pixels to compare with orbits at full precision
 //   max_iterations  Skip views with more iterations than this
 //   terms, tolerance (as a power of 2), min_pixels, max_pixels, batch_pixels,
-//   threads
+//   min_direct_pixel (as a power of 2), threads
 //                   See orbit_tree_options
 
 #include "bookmarks.hpp"
@@ -115,6 +115,8 @@ int main(int argc, char **argv) {
   options.min_pixels = get("min_pixels", options.min_pixels);
   options.max_pixels = get("max_pixels", options.max_pixels);
   options.batch_pixels = get("batch_pixels", options.batch_pixels);
+  if (args.contains("min_direct_pixel"))
+    options.min_direct_pixel = std::exp2(get("min_direct_pixel", 0));
   options.threads = get("threads", options.threads);
 
   std::ifstream file(argv[1]);

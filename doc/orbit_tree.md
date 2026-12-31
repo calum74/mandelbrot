@@ -261,6 +261,31 @@ These didn't help:
 - **BLA relative to the center of each tile.** Only 0.4% of the remaining pixel iterations were in runs of at least 8 that would be linear, so there's almost nothing to skip.
 - **Reusing the tree when zooming.** Tiles were only 15% of the time before SIMD, and the root was less than 1%. A zoom of 2 would only keep about a quarter of them.
 
+## Shallow views
+
+*Added on 31st December 2026.*
+
+In shallow views, a `double` is accurate enough to calculate $z \rightarrow z^N + c$ without a reference orbit, and BLA skips almost nothing. So `pixel_lanes::iterate_directly()` does this instead, if pixels are at least $2^{-33}$ apart. An iteration takes 8 cycles instead of 30, because it doesn't need to load the reference orbit, or test whether to go back to its start. The tiles still use perturbation. The state of a pixel is also a valid perturbation from the start of the reference orbit, where $Z=0$, so looking for cycles and calculating slopes is the same as before.
+
+Milliseconds at 800x600 using 8 threads, measured using `mandelbrot-bench`:
+
+| View | Radius | With perturbation | Directly |
+|---|---|---|---|
+| Whole set | 1.25 | 23 | 15 |
+| Seahorse | 4.7e-4 | 38 | 24 |
+| Voyage | 4.1e-6 | 250 | 126 |
+
+The limit is due to accuracy, not speed. In 33 places, with 400 random pixels in each, and without using series so that entire orbits are calculated directly:
+
+| Distance between pixels | Wrong with perturbation | Wrong directly |
+|---|---|---|
+| $2^{-30}$ | 320 | 302 |
+| $2^{-32}$ | 361 | 348 |
+| $2^{-34}$ | 579 | 577 |
+| $2^{-35}$ | 25 | 697 |
+
+Above a radius of 2.2e-9, the reference orbit is also calculated using a `double`, so perturbation isn't any more accurate. The last row is below this. When using series, the difference is smaller (28 and 73 in the last row) because the tiles calculate the first part of each orbit.
+
 ## Limits
 
 The tree can't help when:

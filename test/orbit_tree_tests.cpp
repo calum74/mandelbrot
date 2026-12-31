@@ -109,6 +109,32 @@ void test_batches() {
   options = defaults;
 }
 
+// Calculates pixels with and without perturbation
+void test_direct() {
+  const auto whole = view("Whole set", "-0.5", "0", "2", "1000");
+  // The orbit of the center returns to exactly 0
+  const auto center = view("Period 2", "-1", "0", "0.3", "1000");
+  // Pixels are close to min_direct_pixel apart
+  const auto small =
+      view("Small", "-0.749918729", "-0.024258923", "4e-9", "5000");
+  constexpr int w = 61, h = 47;
+  auto &options = fractals::get_orbit_tree_settings().options;
+  const auto defaults = options;
+  for (double min_direct_pixel : {0.0, defaults.min_direct_pixel, 1e300})
+    for (double tolerance : {0.0, defaults.tolerance}) {
+      options.min_direct_pixel = min_direct_pixel;
+      options.tolerance = tolerance;
+      std::cout << "At least " << min_direct_pixel << ", ";
+      assert(compare(2, mandelbrot_fractal, whole, w, h, 0.5) < 0.01);
+      assert(compare(2, mandelbrot_fractal, center, w, h) < 0.01);
+      assert(compare(2, mandelbrot_fractal, small, w, h) < 0.01);
+      assert(compare(3, mandelbrot3_fractal, whole, w, h) < 0.01);
+      assert(compare(6, mandelbrot6_fractal, whole, w, h) < 0.01);
+      assert(compare(7, mandelbrot7_fractal, whole, w, h) < 0.01);
+    }
+  options = defaults;
+}
+
 // All real numbers in [-2, 0.25] are in the set, although there are points next
 // to most of them that aren't.
 void test_real_axis() {
@@ -218,6 +244,7 @@ int main() {
            "3.426e-20", "12292");
   assert(compare(2, mandelbrot_fractal, whole, 150, 100) < 0.01);
   test_batches();
+  test_direct();
   test_real_axis();
   assert(compare(2, mandelbrot_fractal, mech, 150, 100) < 0.02);
   assert(compare(2, mandelbrot_fractal, mech, 70, 100, 0.5) < 0.02);
