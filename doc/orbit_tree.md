@@ -295,6 +295,17 @@ Imagina takes 189ms in the same place. It isn't due to these:
 
 Imagina does more vector iterations and steps for each pixel (39.5 instead of 28), but all 4 lanes are at the same position in the reference orbit, so steps are also vectorized, and nothing is done one lane at a time. Here the lanes are independent, and about half of the time is spent outside the loop. Independent lanes are much better when there are few steps.
 
+Vectorizing the steps doesn't help, because independent lanes are hardly ever ready at the same time. The branch `simd-skips` has a prototype that uses steps without leaving the loop. Using one thread:
+
+| | Lanes for each step | *Deep e-244* | *Magnum Opus Ex* | Cubic Julia set | *Voyage* |
+|---|---|---|---|---|---|
+| One lane at a time, using `check()` | 1 | 325ms | 817ms | 1319ms | 610ms |
+| A different step for each lane | 1.1 | 405ms | 885ms | 1580ms | 608ms |
+| The same step for all lanes at the same position | 1.1 | 391ms | 859ms | 1497ms | 613ms |
+| Also starting 4 pixels at the same time (not on the branch) | 2.2 | 329ms | 786ms | 1609ms | 837ms |
+
+Starting 4 pixels together makes lanes wait for the slowest one, which costs more than it saves nearly everywhere.
+
 ## Shallow views
 
 *Added on 31st December 2026.*
