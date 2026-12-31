@@ -125,7 +125,7 @@ void test_zoom(bool wait, const char *re, const char *im, const char *iterations
   }
   std::cout << "Zooming: " << wrong << " of " << total << " are different\n";
   // A few points are sensitive to rounding
-  assert(wrong < total / 100);
+  assert(wrong < total / 1000);
 }
 
 void test_zooms() {

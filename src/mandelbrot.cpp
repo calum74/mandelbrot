@@ -31,9 +31,6 @@ public:
 
     max_iterations = c.max_iterations;
 
-    auto new_center = HighPrecisionType{number_cast<HighPrecisionReal>(c.x),
-                                        number_cast<HighPrecisionReal>(c.y)};
-
     fractals::plane<HighPrecisionReal, DeltaReal> new_coords(c, w, h);
 
     coords = new_coords;
@@ -50,11 +47,14 @@ public:
     if (stop)
       return;
 
+    // This isn't exactly the center of the view, because the size of a pixel is
+    // rounded. The difference matters after zooming in a long way.
+    auto reference = coords(ref_x, ref_y);
+    const HighPrecisionType new_center{reference.x, reference.y};
     auto delta = numbers::number_cast<DeltaType>(new_center - center);
     center = new_center;
 
-    auto reference = coords(ref_x, ref_y);
-    reference_orbit_type init(HighPrecisionType{reference.x, reference.y});
+    reference_orbit_type init(center);
 
     auto bounds = coords.bounds();
     orbits.new_view(
