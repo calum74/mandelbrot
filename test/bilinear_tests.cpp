@@ -68,6 +68,28 @@ template <int N> void test_steps(C c, int iterations) {
   assert(steps > 0);
 }
 
+// Steps can start immediately after the reference was close to 0, even though
+// this isn't aligned. They can have any length.
+void test_long_steps() {
+  // The center of a minibrot
+  constexpr int period = 103;
+  const C c{-0.7193413586020676, 0.22349503385500766};
+  test_steps<2>(c, 5 * period);
+
+  const auto values = make_reference<2>(c, 5 * period);
+  const auto table = mandelbrot::bilinear_table::create<2>(values);
+  for (int start : {1, period + 1}) {
+    // Points about as far from 0 as the reference reach the end of the period
+    int length = 0;
+    auto *step = table.lookup(start, 1e-16, 0, period, length);
+    assert(step);
+    std::cout << "Step of " << length << " from iteration " << start << "\n";
+    assert(length > period / 2);
+    // The longest is limited
+    assert(!table.lookup(start, 0, 0, 1, length));
+  }
+}
+
 void test_small_tables() {
   for (int n = 0; n < 12; ++n) {
     std::vector<C> values(n, C{0.5, 0.5});
@@ -217,6 +239,7 @@ int main() {
   test_steps<3>({0.3, 0.1}, 3000);
   test_steps<7>({0.3, 0.1}, 3000);
   test_small_tables();
+  test_long_steps();
 
   test_interior({0, 0}, true);
   test_interior({-1, 0}, true);

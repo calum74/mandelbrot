@@ -123,6 +123,8 @@ Most of the wrong pixels above were caused by the Taylor series. Making its limi
 
 "Extended" BLA also skips iterations while epsilon is too small for a `double`. The table still contains `double`s, because each step can multiply epsilon by up to about 10^300, so a few steps are enough to bring it into range.
 
+Near a minibrot, the reference orbit passes extremely close to 0, and BLA can't skip over this. The orbit is divided into long pieces which aren't aligned to powers of 2, so each needed many small steps. The table also contains steps of any length that start immediately after the closest approaches to 0. In one view with a radius of 5e-244 and a period of 2739, this reduced the steps per pixel from 548 to 133, and the time from 0.45s to 0.10s. Most views don't have any of these steps, and take the same time as before.
+
 We chose the last row, because it's the simplest and needs the least memory. The Mandelbrot sets no longer use the series or secondary reference orbits. The drawback is that some views with few iterations, or high powers, are slower: 15 of the 101 views took over 25% longer than with the strict series, but 41 were over 25% faster.
 
 The accuracy is tested by [accuracy_tests.cpp](../test/accuracy_tests.cpp). To measure the speed, run `bench_bookmarks` with the path of `bookmarks.json`.

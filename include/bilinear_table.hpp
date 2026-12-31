@@ -21,6 +21,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -79,6 +80,12 @@ private:
   Level i contains steps of min_length * 2^i iterations. Steps are aligned, so
   step k on this level starts at iteration 1 + k * min_length * 2^i of the
   reference. (Iteration 0 can't be approximated, because Z=0.)
+
+  Near a minibrot, the reference orbit passes extremely close to 0, and other
+  orbits can't skip over these iterations. This divides the orbit into long
+  pieces that aren't aligned, so would need many steps. So there are also long
+  steps, which start immediately after the reference orbit was close to 0. They
+  can have any length.
 */
 class bilinear_table {
 public:
@@ -101,6 +108,7 @@ public:
     const std::size_t iterations = values.size() < 2 ? 0 : values.size() - 2;
     if (iterations < min_length)
       return table;
+    table.template create_long_steps<N>(values, tolerance);
 
     std::vector<bilinear_step> level;
     level.reserve(iterations / min_length);
@@ -136,6 +144,10 @@ public:
   // `epsilon` and `delta` to underflow to 0.
   const bilinear_step *lookup(int j, double epsilon, double delta,
                               int max_length, int &length) const {
+    if (long_step_mask >> (unsigned(j) % 64) & 1) [[unlikely]]
+      if (auto *step = lookup_long_step(j, epsilon, delta, max_length, length))
+        return step;
+
     unsigned index = unsigned(j) - 1;
     if (index % min_length != 0)
       return nullptr;
@@ -162,6 +174,99 @@ public:
 
 private:
   std::vector<std::vector<bilinear_step>> levels;
+
+  struct long_step {
+    bilinear_step step;
+    int length;
+  };
+
+  struct long_step_list {
+    int start;
+    // In order of length. Longer steps are never valid for a larger epsilon or
+    // delta.
+    std::vector<long_step> steps;
+  };
+
+  std::vector<long_step_list> long_steps;
+
+  // Bit i%64 is set if there are any long steps from iteration i. This makes
+  // lookup() faster, because nearly all iterations don't have any.
+  std::uint64_t long_step_mask = 0;
+
+  // Not inlined, because this makes lookup() slower
+  [[gnu::noinline]] const bilinear_step *
+  lookup_long_step(int j, double epsilon, double delta, int max_length,
+                   int &length) const {
+    const auto list =
+        std::find_if(long_steps.begin(), long_steps.end(),
+                     [&](const long_step_list &l) { return l.start == j; });
+    if (list == long_steps.end())
+      return nullptr;
+    const auto &steps = list->steps;
+    const auto end = std::partition_point(
+        steps.begin(), steps.end(), [&](const long_step &s) {
+          return s.length <= max_length && epsilon <= s.step.max_epsilon &&
+                 delta <= s.step.max_delta;
+        });
+    if (end == steps.begin())
+      return nullptr;
+    length = end[-1].length;
+    return &end[-1].step;
+  }
+
+  template <int N>
+  void create_long_steps(const std::vector<std::complex<double>> &values,
+                         double tolerance) {
+    // How close to 0 counts as close
+    constexpr double max_value = 1e-5;
+    // Limits the time, because each start needs the rest of the orbit
+    constexpr int max_starts = 8;
+    int remaining = 200000;
+    // Store another step whenever the largest epsilon decreases by this much
+    constexpr double ratio = 1.0 / 64;
+
+    const int last = static_cast<int>(values.size()) - 1;
+    std::vector<int> starts;
+    for (int i = 1; i < last - min_length; ++i)
+      if (magnitude_bound(values[i]) < max_value)
+        starts.push_back(i);
+    // Otherwise the usual steps are good enough
+    if (starts.empty())
+      return;
+    // The closest are the most important
+    std::sort(starts.begin(), starts.end(), [&](int a, int b) {
+      return magnitude_bound(values[a]) < magnitude_bound(values[b]);
+    });
+    starts.insert(starts.begin(), 0);
+    if (starts.size() > max_starts)
+      starts.resize(max_starts);
+
+    for (int start : starts) {
+      if (remaining <= 0)
+        break;
+      const int first = start + 1;
+      std::vector<long_step> steps;
+      auto step = bilinear_step::single<N>(values[first], tolerance);
+      double stored = step.max_epsilon;
+      int i = first + 1;
+      for (; i < last && remaining > 0; ++i, --remaining) {
+        const auto next =
+            step.then(bilinear_step::single<N>(values[i], tolerance));
+        if (!(next.max_epsilon >= stored * ratio) || !next.usable()) {
+          if (i - first >= min_length)
+            steps.push_back({step, i - first});
+          stored = next.max_epsilon;
+        }
+        if (!next.usable())
+          break;
+        step = next;
+      }
+      if (i >= last || remaining <= 0)
+        steps.push_back({step, i - first});
+      long_steps.push_back({first, std::move(steps)});
+      long_step_mask |= std::uint64_t(1) << (first % 64);
+    }
+  }
 };
 
 } // namespace mandelbrot
