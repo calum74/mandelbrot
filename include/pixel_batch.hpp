@@ -66,12 +66,15 @@ template <int N, bool Extended> struct pixel_lanes {
   // The reference orbit, and the index of its last value
   const std::complex<double> *values;
   std::int64_t last;
+  const bilinear_table *steps_table;
   double pixel_size, max_norm;
 
   // The value of the reference orbit, epsilon, and their sum
   alignas(64) array Zr, Zi, er, ei, zr, zi;
   // delta, the derivative, |z|^2, and when to call the interior_detector
   alignas(64) array dr, di, vr, vi, norms, thresholds;
+  // An upper bound on |delta|
+  alignas(64) array max_deltas;
   // Before the last iteration
   alignas(64) array old_er, old_ei, old_vr, old_vi;
   alignas(64) mask j, old_j, alive, event;
@@ -115,6 +118,7 @@ class pixel_batch : pixel_lanes<ReferenceOrbit::calculation::order, Extended> {
   using base::j;
   using base::last;
   using base::linear_norm;
+  using base::max_deltas;
   using base::max_norm;
   using base::min_epsilon;
   using base::norms;
@@ -146,6 +150,7 @@ public:
         direct{!Extended && pixel_size >= min_direct_pixel &&
                reference.size() > 1} {
     this->values = reference.data();
+    this->steps_table = &table;
     this->last = static_cast<std::int64_t>(reference.size()) - 1;
     this->pixel_size = pixel_size;
     this->max_norm = max_norm;
@@ -240,6 +245,7 @@ private:
     lanes[i].pixel = p;
     dr[i] = p.delta.real();
     di[i] = p.delta.imag();
+    max_deltas[i] = magnitude_bound(p.delta);
     thresholds[i] = std::numeric_limits<double>::infinity();
     if (direct) {
       // The first value of the reference orbit is its position
@@ -284,6 +290,7 @@ private:
   outcome check(int i) {
     auto &p = lanes[i].pixel;
     auto &detector = *lanes[i].detector;
+    bool skipped = false;
     while (true) {
       if (underflows(i) && p.n > p.start) {
         // Go back to before it was inaccurate. n is the same if it's a new
@@ -299,21 +306,32 @@ private:
         return outcome::interior;
 
       const bool detect = p.n - p.start >= min_interior_iterations;
-      if ((detect && detector.is_candidate(norms[i])) || is_linear(i)) {
+      const bool candidate = detect && detector.is_candidate(norms[i]);
+      // A step often goes back to the start of the reference orbit, and the next
+      // step is usually only one iteration later. It's much quicker to do this
+      // iteration here than to interrupt the other lanes again.
+      const bool restarted = skipped && j[i] == 0;
+      if (candidate || restarted || is_linear(i)) {
         orbit_type orbit{
             reference, p.delta, p.n, static_cast<int>(j[i]), {er[i], ei[i]}};
-        if (detect && detector.is_interior(orbit, norms[i]))
+        if (candidate && detector.is_interior(orbit, norms[i]))
           return outcome::interior;
         int length;
         const auto *step = table.lookup(
             orbit.reference_iteration(), magnitude_bound(orbit.epsilon),
-            magnitude_bound(p.delta), max_iterations - p.n, length);
-        if (step) {
+            max_deltas[i], max_iterations - p.n, length);
+        if (step || restarted) {
           orbit_derivative<C> derivative(pixel_size, {vr[i], vi[i]});
           const auto before = get(i);
-          derivative.skip(*step);
-          orbit.skip(*step, length);
-          detector.iterations_skipped(length - 1);
+          if (step) {
+            derivative.skip(*step);
+            orbit.skip(*step, length);
+            detector.iterations_skipped(length - 1);
+          } else {
+            derivative.step(orbit);
+            ++orbit;
+          }
+          skipped = step;
           move(i, orbit.iteration(), orbit.reference_iteration(), orbit.epsilon,
                *derivative);
           if (underflows(i)) {

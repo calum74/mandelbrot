@@ -272,6 +272,29 @@ An iteration using perturbation took 30 cycles, which is twice as long as its ar
 
 An iteration now takes 14 cycles, and the results are identical. The total time of 85 views of up to 150,000 iterations at 500x500 fell from 15.2s to 13.0s. Splitting down to 128 pixels instead of 64 made no difference, and 256 was slower.
 
+### Stopping for bilinear approximation
+
+*Added on 31st December 2026.*
+
+The loop stops all of the lanes when one of them could use a step from the `bilinear_table`. In *Deep e-244* 81% of calls only did one iteration, for two reasons:
+
+- Often there was no step, because steps only start at every 4th iteration, or $\epsilon$ was too large. Now `bilinear_table::has_step()` is tested before stopping.
+- A step often ends by going back to the start of the reference orbit, where the next step is one iteration away. Now `check()` does that iteration itself.
+
+This only saves 3% in *Deep e-244* (335ms to 324ms using one thread), and about 9% in a cubic Julia set. The results are identical.
+
+Imagina takes 189ms in the same place. It isn't due to these:
+
+| Tried | Result |
+|---|---|
+| A tolerance of $2^{-24}$ like Imagina, instead of $2^{-40}$ | 7% faster, but 0.53% of pixels are wrong by more than an iteration, instead of 0.03% |
+| Not calculating the derivative in the loop | 2% faster |
+| Flushing denormal numbers to 0 | 3% faster |
+| Keeping neighbouring pixels together in the lanes | Slower |
+| Imagina without its "AT", which iterates an entire period as $z^2+c$ | Imagina takes the same time |
+
+Imagina does more vector iterations and steps for each pixel (39.5 instead of 28), but all 4 lanes are at the same position in the reference orbit, so steps are also vectorized, and nothing is done one lane at a time. Here the lanes are independent, and about half of the time is spent outside the loop. Independent lanes are much better when there are few steps.
+
 ## Shallow views
 
 *Added on 31st December 2026.*

@@ -165,8 +165,20 @@ int mandelbrot::pixel_lanes<N, Extended>::iterate(int limit) {
     }
 
     auto unusual = less(largest, norms) | less_equal(norms, thresholds) |
-                   less(norms, smallest) |
-                   less_equal(epsilon_norms, linear_norm * (Zr * Zr + Zi * Zi));
+                   less(norms, smallest);
+    // Only stop if there's really a step. Often there isn't, because steps don't
+    // start at every iteration, and stopping takes longer than several
+    // iterations.
+    const auto linear =
+        less_equal(epsilon_norms, linear_norm * (Zr * Zr + Zi * Zi));
+    if (any(linear)) [[unlikely]] {
+      const std::int64_t js[] = {j0, j1, j2, j3};
+      for (int i = 0; i < Lanes; ++i)
+        if (linear[i] && steps_table->has_step(
+                             static_cast<int>(js[i]),
+                             std::abs(er[i]) + std::abs(ei[i]), max_deltas[i]))
+          unusual[i] = -1;
+    }
     if constexpr (Extended)
       unusual = unusual | less(choose(less(er, zero), zero - er, er) +
                                    choose(less(ei, zero), zero - ei, ei),

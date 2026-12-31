@@ -138,6 +138,20 @@ public:
 
   bool empty() const { return levels.empty(); }
 
+  // Whether lookup() is likely to find a step. This is quicker, and is only wrong
+  // if there is a long step, or `max_length` is very small.
+  bool has_step(int j, double epsilon, double delta) const {
+    if (long_step_mask >> (unsigned(j) % 64) & 1) [[unlikely]]
+      return true;
+    const unsigned index = unsigned(j) - 1;
+    if (index % min_length != 0 || levels.empty() ||
+        index / min_length >= levels[0].size())
+      return false;
+    const auto &step = levels[0][index / min_length];
+    return step.usable() && epsilon <= step.max_epsilon &&
+           delta <= step.max_delta;
+  }
+
   // Finds the longest step from iteration j of the reference orbit, that's at
   // most `max_length`. `epsilon` and `delta` are upper bounds on |e| and |d|.
   // Returns null if there isn't one, otherwise sets `length`. It's fine for
