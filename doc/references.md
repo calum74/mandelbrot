@@ -57,7 +57,7 @@ Gives formulae for a single step, for merging two steps, and for the distance at
 
 Short implementations of perturbation, reference orbit compression, and three kinds of linear approximation. `MipLA` is the table described above. `HarmonicLLA` and `HarmonicMLA` divide the orbit at its near-periods instead of at powers of 2. The reference orbit stops when `2.radius.|dz/dc| > |z|`, which is its period as seen from this view.
 
-**Used:** the idea in `MipLA` of storing separate limits for epsilon and delta, so that a table can be reused in another view. The code was written independently. `Perturbation.cpp` is also cited in [orbit.hpp](../include/orbit.hpp). **Not used:** its tolerance of 2^-24, see [below](#choosing-the-tolerance); stopping at the period, which would save a lot of high precision arithmetic; the harmonic methods; and compression.
+**Used:** the idea in `MipLA` of storing separate limits for epsilon and delta, so that a table can be reused in another view. Also stopping at the period, in `stored_bilinear_orbit` in [orbit.hpp](../include/orbit.hpp). This saves a lot of high precision arithmetic in some views: *Magnum Opus Ex* took 0.72s instead of 1.65s at 800x600, but most views were within 10% of what they were. The code was written independently. `Perturbation.cpp` is also cited in [orbit.hpp](../include/orbit.hpp). **Not used:** its tolerance of 2^-24, see [below](#choosing-the-tolerance); the harmonic methods; and compression.
 
 ### Phil Thompson, "Faster Mandelbrot Set Rendering with BLA" (2023)
 

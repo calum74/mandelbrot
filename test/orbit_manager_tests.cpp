@@ -1,5 +1,6 @@
 // Tests that reference orbits are reused correctly between views.
 
+#include "bookmarks.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
 #include "orbit_manager.hpp"
@@ -74,6 +75,60 @@ void test_views(bool wait) {
   view({radius * 10, 0}, max_iterations * 10);
   stop = false;
   view({radius / 2, 0}, max_iterations * 10);
+}
+
+// The reference orbit stops at its period, which depends on the radius
+void test_period() {
+  std::atomic<bool> stop = false;
+  // Close to the nucleus of the minibrot of period 3
+  const Orbit init{C{-1.7548776662466927 + 1e-6, 0}};
+  mandelbrot::stored_bilinear_orbit<C, Orbit> orbit(init, 1000, 1e-4, stop);
+  assert(orbit.size() == 4);
+  assert(orbit.is_period(1e-4));
+  assert(orbit.is_period(1e-5));
+  assert(!orbit.is_period(1e-8));
+
+  // At this radius, it's inside the minibrot so never comes close enough to 0.
+  // The result is the same as calculating it from the beginning.
+  orbit.extend(1000, 1e-8, stop);
+  mandelbrot::stored_bilinear_orbit<C, Orbit> expected(init, 1000, stop);
+  assert(orbit.size() == 1001);
+  assert(orbit.size() == expected.size());
+  for (int i = 0; i < orbit.size(); ++i)
+    assert(orbit[i] == expected[i]);
+}
+
+// Zooms in and out, and compares each view with a new calculation. The period
+// is different each time.
+void test_zoom(bool wait) {
+  constexpr int width = 40, height = 30;
+  bookmark b = {{"Re", "-0.6548304298114485"},
+                {"Im", "-0.4475114080765616"},
+                {"Radius", "1e-2"},
+                {"Iterations", "9904"}};
+  std::atomic<bool> stop = false;
+  auto factory = mandelbrot_fractal.create();
+  int wrong = 0, total = 0;
+  for (const char *radius :
+       {"1e-2", "5e-3", "2e-3", "1e-4", "3e-5", "2e-5", "1e-8", "5e-9", "1e-12",
+        "3e-13", "2e-13", "4e-13", "1e-6", "1e-1", "2e-13"}) {
+    b["Radius"] = radius;
+    const auto coords = get_coords(b);
+    auto expected = mandelbrot_fractal.create()->create(coords, width, height,
+                                                        stop);
+    auto actual = factory->create(coords, width, height, stop);
+    if (wait)
+      std::this_thread::sleep_for(20ms);
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x) {
+        const double a = actual->calculate(x, y), e = expected->calculate(x, y);
+        wrong += !(std::abs(a - e) < 0.01);
+        ++total;
+      }
+  }
+  std::cout << "Zooming: " << wrong << " of " << total << " are different\n";
+  // A few points are sensitive to rounding
+  assert(wrong < total / 100);
 }
 
 // The same, for the entire calculation
@@ -185,6 +240,9 @@ void test_initial_views() {
 int main() {
   test_views(true);
   test_views(false);
+  test_period();
+  test_zoom(true);
+  test_zoom(false);
   test_cancelled_calculation();
   test_converging_orbits();
   test_initial_views();

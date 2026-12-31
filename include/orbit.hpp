@@ -229,6 +229,7 @@ protected:
 template <complex C, IteratedOrbit Ref,
           typename Values = stored_orbit_values<C, typename Ref::calculation>>
 class stored_orbit : public Values {
+protected:
   using Values::small_values;
   using Values::values;
 
@@ -252,6 +253,7 @@ private:
   // The next value to be stored
   Ref orbit;
 
+protected:
   void push_next() {
     values.push_back(number_cast<C>(*orbit));
     if (small_orbit_values::is_small(values.back()))
@@ -280,8 +282,11 @@ public:
   // Everything except for the high-precision orbit
   using values_type = bilinear_orbit_values<C, typename Ref::calculation>;
 
+  using real = high_exponent_double;
+
 private:
   using base = stored_orbit<C, Ref, values_type>;
+  using small_type = small_orbit_values::value_type;
 
 public:
   stored_bilinear_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop)
@@ -289,10 +294,53 @@ public:
     this->create_table(stop);
   }
 
-  // Not threadsafe
-  void extend(int max_iterations, std::atomic<bool> &stop) {
-    base::extend(max_iterations, stop);
+  // Stops early if the orbit reaches its period, see is_period().
+  stored_bilinear_orbit(Ref orbit, int max_iterations, const real &radius,
+                        std::atomic<bool> &stop)
+      : base(std::move(orbit), 0, stop) {
+    extend(max_iterations, radius, stop);
+  }
+
+  // Continues the calculation up to a larger number of iterations, or a smaller
+  // radius. Only for orbits that were constructed using a radius.
+  // Not threadsafe.
+  void extend(int max_iterations, const real &radius, std::atomic<bool> &stop) {
+    while (!stop && this->values.size() <= max_iterations &&
+           !escaped(this->values.back()) && !is_period(radius)) {
+      constexpr int order = Ref::calculation::order;
+      derivative = numbers::normalize(small_type{real(order), real(0)} *
+                                          numbers::pow<order - 1>(last_value()) *
+                                          derivative +
+                                      small_type{real(1), real(0)});
+      this->push_next();
+    }
     this->create_table(stop);
+  }
+
+  /*
+    Whether the orbit ends at its period, as seen from a view with this radius.
+    This means that it has returned so close to 0 that the orbits of some points
+    in (or near) the view pass through 0 at the same time.
+
+    There is no need to go any further. Other orbits go back to the start of the
+    reference when they reach the end of it, which is always valid, but loses
+    precision if they are much closer to the reference than to 0. Here, they are
+    about as far from the reference as it is from 0.
+  */
+  bool is_period(const real &radius) const {
+    return numbers::norm(last_value()) <
+           real(4) * radius * radius * numbers::norm(derivative);
+  }
+
+private:
+  // How much the last value changes with c
+  small_type derivative{};
+
+  small_type last_value() const {
+    const auto &z = this->values.back();
+    return small_orbit_values::is_small(z)
+               ? this->small_value(static_cast<int>(this->values.size()) - 1)
+               : number_cast<small_type>(z);
   }
 };
 

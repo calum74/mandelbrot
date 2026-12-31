@@ -11,6 +11,10 @@ The orbit manager calculates the reference orbit of each view.
 The reference orbit has a high precision, so can take a long time to calculate.
 In order to keep the UI responsive, when the view changes we carry on using the
 previous reference orbit if possible, and calculate a new one in the background.
+
+Orbits end when they reach their period, which is often long before the maximum
+number of iterations. The period depends on the radius of the view, so when
+zooming in, an orbit could need to be longer.
 */
 template <complex OrbitType, complex DeltaType,
           IteratedOrbit HighPrecisionReferenceOrbit>
@@ -18,10 +22,12 @@ class orbit_manager {
   using stored_type =
       stored_bilinear_orbit<OrbitType, HighPrecisionReferenceOrbit>;
 
+  using radius_type = typename stored_type::real;
+
   struct reference_orbit {
     reference_orbit(const HighPrecisionReferenceOrbit &init, int max_iterations,
-                    std::atomic<bool> &stop)
-        : delta{}, orbit{init, max_iterations, stop} {}
+                    const radius_type &radius, std::atomic<bool> &stop)
+        : delta{}, orbit{init, max_iterations, radius, stop} {}
 
     DeltaType delta; // Relative to the center of the view
     stored_type orbit;
@@ -46,15 +52,20 @@ public:
     if (latest)
       latest->delta = latest->delta - delta;
 
+    // The distance to the corner of the view
+    const radius_type radius = numbers::normalize(
+        number_cast<radius_type>(magnitude(max_delta)));
+
     // Heuristically, the previous reference orbit is suitable if it
     // - is within the current view
-    // - has escaped, or is sufficiently long
+    // - has escaped, is sufficiently long, or ends at its period
     const bool reuse =
         latest && numbers::norm(latest->delta) <= numbers::norm(max_delta) &&
-        (has_escaped(*latest) || latest->orbit.size() >= max_iterations);
+        (has_escaped(*latest) || latest->orbit.size() >= max_iterations ||
+         latest->orbit.is_period(radius));
 
     if (!reuse) {
-      auto reference = calculate(init, max_iterations, stop);
+      auto reference = calculate(init, max_iterations, radius, stop);
       // If we were stopped, we still have the old orbit for the next view
       if (stop)
         return;
@@ -64,8 +75,8 @@ public:
     in_use = {latest};
     current = latest.get();
 
-    orbits_thread = std::async([this, init, max_iterations, reuse] {
-      update_orbits(init, max_iterations, reuse);
+    orbits_thread = std::async([this, init, max_iterations, radius, reuse] {
+      update_orbits(init, max_iterations, radius, reuse);
     });
   }
 
@@ -108,23 +119,32 @@ private:
     }
   }
 
+  // An upper bound on |c|, that can't underflow
+  static auto magnitude(const DeltaType &c) {
+    auto abs = [](const auto &x) { return x < decltype(x)(0) ? -x : x; };
+    return abs(c.real()) + abs(c.imag());
+  }
+
   static bool has_escaped(const reference_orbit &reference) {
     return escaped(
         reference.orbit[static_cast<int>(reference.orbit.size()) - 1]);
   }
 
   static reference_ptr calculate(const HighPrecisionReferenceOrbit &init,
-                                 int max_iterations, std::atomic<bool> &stop) {
-    return std::make_shared<reference_orbit>(init, max_iterations, stop);
+                                 int max_iterations, const radius_type &radius,
+                                 std::atomic<bool> &stop) {
+    return std::make_shared<reference_orbit>(init, max_iterations, radius,
+                                             stop);
   }
 
   // Runs in the background
   void update_orbits(const HighPrecisionReferenceOrbit &init,
-                     int max_iterations, bool reused) {
+                     int max_iterations, const radius_type &radius,
+                     bool reused) {
     // 1) Replace the orbit from the previous view, because the next view might
     // not contain it.
     if (reused) {
-      auto reference = calculate(init, max_iterations, stop_thread);
+      auto reference = calculate(init, max_iterations, radius, stop_thread);
       if (stop_thread)
         return;
       latest = reference;
@@ -133,13 +153,14 @@ private:
     }
 
     // 2) If the orbit hasn't escaped, make it extra long (*2) so that we can
-    // reuse it in the next view, even if that has more iterations. The current
-    // view doesn't need this, so do it last. Extend a copy because this isn't
-    // threadsafe.
+    // reuse it in the next view, even if that has more iterations or is smaller.
+    // The current view doesn't need this, so do it last. Extend a copy because
+    // this isn't threadsafe.
     if (has_escaped(*latest))
       return;
     auto longer = std::make_shared<reference_orbit>(*latest);
-    longer->orbit.extend(max_iterations * 2, stop_thread);
+    longer->orbit.extend(max_iterations * 2, radius * radius_type(1.0 / 16),
+                         stop_thread);
     if (!stop_thread)
       latest = std::move(longer);
   }
