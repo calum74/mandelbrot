@@ -141,7 +141,37 @@ void test_interior(std::complex<double> c, bool expect_interior) {
   assert(std::chrono::steady_clock::now() - start < 1s);
 }
 
+// Counts how often the search for cycles interrupts the calculation of a point
+// that lingers near a repelling cycle before it escapes
+void test_lingering(std::complex<double> c) {
+  using C = std::complex<double>;
+  auto z = mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<2>>(c);
+  constexpr int max_iterations = 1000000;
+  mandelbrot::interior_detector<2> detector(0, max_iterations);
+  std::atomic<bool> stop = false;
+  const C delta{};
+  auto reference = mandelbrot::make_stored_orbit<C>(z, max_iterations, stop);
+  auto orbit = mandelbrot::make_perturbation_orbit<C>(reference, delta);
+  int interruptions = 0;
+  for (; !mandelbrot::escaped(*orbit); ++orbit) {
+    if (orbit.iteration() >= detector.window_end()) {
+      ++interruptions;
+      assert(detector.next_window(orbit.iteration()));
+    }
+    const double norm = numbers::norm(*orbit);
+    interruptions += detector.is_candidate(norm);
+    assert(!detector.is_interior(orbit, norm));
+  }
+  std::cout << "Interrupted " << interruptions << " times in "
+            << orbit.iteration() << " iterations\n";
+  assert(orbit.iteration() > 1000);
+  assert(interruptions < orbit.iteration() / 20);
+}
+
 void test_interiors() {
+  test_lingering({-0.75, 0.001});
+  test_lingering({0.250001, 0});
+
   test_interior<2>({0, 0}, true);
   test_interior<2>({-1, 0}, true);
   test_interior<2>({-0.1225611668766536, 0.7448617666197442}, true);

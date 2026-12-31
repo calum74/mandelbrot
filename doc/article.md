@@ -415,7 +415,7 @@ The omitted terms in (iii) are errors in addition to $\rho$. The factor $\log_2 
 
 This step is also optional. Points inside the set never escape, so otherwise they need all $M$ iterations. If an orbit is close to a cycle of period $p$, then we can prove that a whole tile is inside the set.
 
-Look for a cycle whenever $w$ returns close to the smallest value it has had recently, and let $p$ be the number of iterations between them. Improve $\zeta = w$ using Newton's method,
+Look for a cycle whenever $w$ returns close to the smallest value it has had recently, and let $p$ be the number of iterations between them. An orbit can linger for a long time near a cycle that isn't attracting, so if this fails, wait for a while before trying again. Improve $\zeta = w$ using Newton's method,
 
 $$
 \zeta \leftarrow \zeta + \frac{f^p(\zeta) - \zeta}{1 - \lambda}, \qquad \lambda = (f^p)'(\zeta) = \prod_{i=0}^{p-1} N\zeta_i^{N-1}

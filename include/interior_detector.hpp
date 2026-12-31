@@ -9,7 +9,8 @@
 
   1. Look for a likely period: when |z| is almost as small as it has ever been,
      see if z has returned to almost the same place. This needs to be very cheap
-     because it's done on every iteration.
+     because it's done on every iteration. If it doesn't lead to a cycle, then
+     stop looking for a while.
 
   2. Look for a cycle with this period using Newton's method.
 
@@ -46,13 +47,17 @@ public:
   }
 
   // Call next_window() before going beyond this iteration
-  int window_end() const { return end; }
+  int window_end() const { return std::min(end, resume); }
 
   // Returns false if we have reached the maximum number of iterations
   bool next_window(int iteration) {
     if (iteration >= max_iterations)
       return false;
-    start_window(iteration);
+    if (iteration < end) {
+      resume = never;
+      set_threshold();
+    } else
+      start_window(iteration);
     return true;
   }
 
@@ -87,6 +92,13 @@ private:
   // the period.
   int end;
 
+  // If this isn't `never`, then the search is paused until this iteration.
+  static constexpr int never = std::numeric_limits<int>::max();
+  int resume = never;
+
+  // Whether the search was paused because it failed
+  bool failed = false;
+
   // The smallest value in the current window
   value_type smallest;
   double smallest_norm;
@@ -101,8 +113,27 @@ private:
   // The number of iterations that weren't calculated
   long long skipped = 0;
 
+  static constexpr double max_difference = 0.1;
+  static constexpr int min_window = 32;
+
+  void set_threshold() {
+    // When paused, only look for values that are clearly smaller, because
+    // interrupting the calculation is slow.
+    threshold = smallest_norm * (resume == never ? 1 + 2 * max_difference
+                                                 : 1 - 2 * max_difference);
+  }
+
+  // Stops looking for cycles for a while. An orbit can linger near a cycle that
+  // isn't attracting, and every one of its values would be a candidate.
+  void pause(long long until, int iteration, bool after_failure) {
+    failed = after_failure;
+    resume = static_cast<int>(std::clamp<long long>(
+        until, iteration + (long long)min_window, never - 1));
+    set_threshold();
+  }
+
   void start_window(int iteration) {
-    constexpr int min_window = 32;
+    resume = never;
     end = iteration +
           std::min(std::max(iteration - start, min_window),
                    std::max(max_iterations - iteration, 0));
@@ -111,24 +142,32 @@ private:
 
   template <typename Orbit>
   bool is_interior_slow(const Orbit &orbit, double norm) {
-    constexpr double max_difference = 0.1;
     const value_type z = *orbit;
 
-    if (smallest_norm < std::numeric_limits<double>::infinity() &&
+    if (resume == never &&
+        smallest_norm < std::numeric_limits<double>::infinity() &&
         numbers::norm(z - smallest) <= max_difference * max_difference * norm) {
       const int period = orbit.iteration() - smallest_iteration;
       // Limit the time wasted on points that turn out to be outside
-      if (4 * (iterations_checked + 2LL * period) <=
-              orbit.iteration() - start - skipped &&
-          has_attracting_cycle(orbit, period))
+      const long long allowed =
+          start + skipped + 4 * (iterations_checked + 2LL * period);
+      if (orbit.iteration() < allowed)
+        pause(allowed, orbit.iteration(), false);
+      else if (has_attracting_cycle(orbit, period))
         return true;
+      else
+        pause(orbit.iteration() + (orbit.iteration() - start) / 4,
+              orbit.iteration(), true);
     }
 
     if (norm < smallest_norm) {
       smallest = z;
       smallest_norm = norm;
       smallest_iteration = orbit.iteration();
-      threshold = norm * (1 + 2 * max_difference);
+      // This could have a shorter period, which would be allowed sooner
+      if (!failed)
+        resume = never;
+      set_threshold();
     }
     return false;
   }
@@ -154,6 +193,11 @@ private:
           drift = a * drift + 1.0;
       }
       iterations_checked += period;
+
+      // If the orbit was approaching an attracting cycle, then the derivative
+      // would usually be small already. Otherwise, try again later.
+      if (i == 0 && !(numbers::norm(derivative) < 1))
+        return false;
 
       const value_type distance = *z - z0;
       const value_type step = distance / (value_type{1} - derivative);
