@@ -256,16 +256,27 @@ One of the 84 views was slower: *Flake*, by about 20%. Splitting down to 32 pixe
 
 These didn't help:
 
-- **More lanes.** 8 to 24 lanes were slower than 4. Explicit vector types were no faster than letting the compiler vectorize the loop.
+- **More lanes.** 8 to 24 lanes were slower than 4.
 - **Fewer terms for small tiles.** Continuing below 32 pixels with 4, 8 or 12 terms was 24% to 42% slower on average. When 16 terms aren't enough, 8 are only enough for a much smaller tile.
 - **BLA relative to the center of each tile.** Only 0.4% of the remaining pixel iterations were in runs of at least 8 that would be linear, so there's almost nothing to skip.
 - **Reusing the tree when zooming.** Tiles were only 15% of the time before SIMD, and the root was less than 1%. A zoom of 2 would only keep about a quarter of them.
+
+### Keeping the lanes busy
+
+*Added on 31st December 2026.*
+
+An iteration using perturbation took 30 cycles, which is twice as long as its arithmetic. There were two reasons:
+
+- A mask was used to go back to the start of the reference orbit. So the position in the reference orbit depended on the entire iteration, and the next value couldn't be loaded until it had finished. Now this is a branch, which is rarely taken (0.8% of iterations in *Voyage*) so is predicted correctly.
+- The values of the reference orbit were stored in an array one at a time, and then loaded as a vector, which stalls. Now the lanes use explicit vector types, and stay in registers. Neither change helps much without the other.
+
+An iteration now takes 14 cycles, and the results are identical. The total time of 85 views of up to 150,000 iterations at 500x500 fell from 15.2s to 13.0s. Splitting down to 128 pixels instead of 64 made no difference, and 256 was slower.
 
 ## Shallow views
 
 *Added on 31st December 2026.*
 
-In shallow views, a `double` is accurate enough to calculate $z \rightarrow z^N + c$ without a reference orbit, and BLA skips almost nothing. So `pixel_lanes::iterate_directly()` does this instead, if pixels are at least $2^{-33}$ apart. An iteration takes 8 cycles instead of 30, because it doesn't need to load the reference orbit, or test whether to go back to its start. The tiles still use perturbation. The state of a pixel is also a valid perturbation from the start of the reference orbit, where $Z=0$, so looking for cycles and calculating slopes is the same as before.
+In shallow views, a `double` is accurate enough to calculate $z \rightarrow z^N + c$ without a reference orbit, and BLA skips almost nothing. So `pixel_lanes::iterate_directly()` does this instead, if pixels are at least $2^{-33}$ apart. An iteration takes 8 cycles instead of 30 (or 14 since the change below), because it doesn't need to load the reference orbit, or test whether to go back to its start. The tiles still use perturbation. The state of a pixel is also a valid perturbation from the start of the reference orbit, where $Z=0$, so looking for cycles and calculating slopes is the same as before.
 
 Milliseconds at 800x600 using 8 threads, measured using `mandelbrot-bench`:
 
