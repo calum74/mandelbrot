@@ -125,6 +125,56 @@ void test_interior(C c, bool expect_interior) {
   assert(std::chrono::steady_clock::now() - start < 1s);
 }
 
+// The precision of a reference orbit decreases as its derivative increases. Check
+// that the errors are equivalent to a tiny change in c.
+void test_reduced_precision() {
+  using Real = numbers::high_precision_real<1024>;
+  using E = numbers::high_exponent_double;
+  using D = std::complex<E>;
+  using Orbit = mandelbrot::basic_orbit<std::complex<Real>,
+                                        mandelbrot::mandelbrot_calculation<2>>;
+  // The derivative stays small in the first two, so they need all of the
+  // precision. The last is chaotic but never escapes, so it needs hardly any.
+  for (auto [c0, chaotic] : {std::pair{C{-1.7548776662466927, 1e-12}, false},
+                             std::pair{C{-0.7499, 0.05}, false},
+                             std::pair{C{-1.9, 0}, true}}) {
+    const std::complex<Real> c{Real{c0.real()}, Real{c0.imag()}};
+    Orbit exact{c}, reduced{c};
+    constexpr int bits = 900;
+    reduced.set_precision(bits);
+    D derivative{};
+    int smallest = Real::parts;
+    for (int i = 0; i < 5000 && !mandelbrot::escaped(
+                                    numbers::number_cast<C>(*exact));
+         ++i) {
+      const auto z = numbers::number_cast<D>(*exact);
+      derivative = numbers::normalize(D{E{2}, E{0}} * z * derivative +
+                                      D{E{1}, E{0}});
+      const auto size = [](const D &d) {
+        return std::max({0, int(numbers::normalize(d.real()).exponent()),
+                         int(numbers::normalize(d.imag()).exponent())});
+      };
+      reduced.reduce_precision(size(derivative));
+      ++exact;
+      ++reduced;
+      int used = 0;
+      for (int j = 0; j < Real::parts; ++j)
+        if ((*reduced).real()[j])
+          used = j + 1;
+      if (i >= 10) // The first values are exact
+        smallest = std::min(smallest, used);
+      const auto error = numbers::normalize(
+          numbers::number_cast<D>(*reduced - *exact));
+      const E limit = E{std::ldexp(1.0, -bits + 30)};
+      const D scaled = numbers::normalize(D{limit, E{0}} * derivative);
+      assert(numbers::norm(error) <= numbers::norm(scaled));
+    }
+    std::cout << "Precision reduced to " << smallest << " of "
+              << reduced.get_parts() << " parts\n";
+    assert(chaotic ? smallest == 3 : smallest == reduced.get_parts());
+  }
+}
+
 // In deep views, nearly all iterations are skipped, so points inside a minibrot
 // need to be detected without calculating all of the iterations in a cycle.
 void test_deep_interior() {
@@ -246,6 +296,7 @@ int main() {
   test_interior({-0.1225611668766536, 0.7448617666197442}, true);
   test_interior({-0.7499, 0.0001}, true);
   test_interior({-1.7548776662466927, 0.001}, true);
+  test_reduced_precision();
   test_deep_interior();
   test_interior({-0.75, 0.0001}, false);
   test_interior({0.2500001, 0}, false);

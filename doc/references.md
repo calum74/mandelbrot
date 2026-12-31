@@ -123,6 +123,8 @@ Most of the wrong pixels above were caused by the Taylor series. Making its limi
 
 "Extended" BLA also skips iterations while epsilon is too small for a `double`. The table still contains `double`s, because each step can multiply epsilon by up to about 10^300, so a few steps are enough to bring it into range.
 
+The reference orbit doesn't need the same precision everywhere. An error in one of its values is equivalent to moving `c` by the error divided by `dz/dc`, which grows from 1 to about 1/radius. This is already calculated in order to find the period, so `stored_bilinear_orbit` uses it to choose the precision of each iteration. In a view with a radius of 1e-943, the numbers shrink from 52 to 25 words, and calculating the reference orbit takes a third less time. We haven't looked for whether this has been described elsewhere.
+
 Near a minibrot, the reference orbit passes extremely close to 0, and BLA can't skip over this. The orbit is divided into long pieces which aren't aligned to powers of 2, so each needed many small steps. The table also contains steps of any length that start immediately after the closest approaches to 0. In one view with a radius of 5e-244 and a period of 2739, this reduced the steps per pixel from 548 to 133, and the time from 0.45s to 0.10s. Most views don't have any of these steps, and take the same time as before.
 
 We chose the last row, because it's the simplest and needs the least memory. The Mandelbrot sets no longer use the series or secondary reference orbits. The drawback is that some views with few iterations, or high powers, are slower: 15 of the 101 views took over 25% longer than with the strict series, but 41 were over 25% faster.

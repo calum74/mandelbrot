@@ -59,7 +59,15 @@ public:
   // Limits the calculation to this number of fractional bits, rounded up
   void set_precision(int bits) {
     if constexpr (variable_precision)
-      parts = parts_needed(c.real(), bits);
+      parts = step_parts = parts_needed(c.real(), bits);
+  }
+
+  // Calculates the next values using fewer bits than this
+  void reduce_precision(int bits) {
+    if constexpr (variable_precision)
+      step_parts = std::min(
+          parts, parts_needed(c.real(),
+                              (parts - 1) * T::value_type::part_bits - bits));
   }
 
   // The size of the numbers, or 0 if it can't be changed
@@ -71,7 +79,7 @@ public:
 
   basic_orbit &operator++() {
     if constexpr (variable_precision)
-      z = calculation::step(z, c, parts);
+      z = calculation::step(z, c, step_parts);
     else
       z = calculation::step(z, c);
     return *this;
@@ -89,6 +97,7 @@ private:
 
   value_type c, z;
   int parts = max_parts();
+  int step_parts = parts; // See reduce_precision()
 };
 
 template <Calculation C, complex T>
@@ -263,7 +272,7 @@ public:
   // Note that `orbit` is a value type so is reset to the beginning
   stored_orbit(Ref orbit, int max_iterations, std::atomic<bool> &stop)
       : orbit(std::move(orbit)) {
-    push_next();
+    push_value();
     extend(max_iterations, stop);
   }
 
@@ -275,17 +284,21 @@ public:
   }
 
 private:
-  // The next value to be stored
-  Ref orbit;
-
-protected:
-  void push_next() {
+  void push_value() {
     values.push_back(number_cast<C>(*orbit));
     if (small_orbit_values::is_small(values.back()))
       small_values.push_back(
           static_cast<int>(values.size()) - 1,
           number_cast<small_orbit_values::value_type>(*orbit));
+  }
+
+protected:
+  // The last value that was stored
+  Ref orbit;
+
+  void push_next() {
     ++orbit;
+    push_value();
   }
 };
 
@@ -337,6 +350,7 @@ public:
                                           numbers::pow<order - 1>(last_value()) *
                                           derivative +
                                       small_type{real(1), real(0)});
+      reduce_precision();
       this->push_next();
     }
     this->create_table(stop);
@@ -362,6 +376,16 @@ public:
 private:
   // How much the last value changes with c
   small_type derivative{};
+
+  // An error e in one of the values has the same effect on the rest of the orbit
+  // as moving c by e/derivative. The derivative increases until it's about
+  // 1/radius, so most values don't need to be as precise as c.
+  void reduce_precision() {
+    if constexpr (requires { this->orbit.reduce_precision(0); })
+      this->orbit.reduce_precision(
+          std::max({0, int(numbers::normalize(derivative.real()).exponent()),
+                    int(numbers::normalize(derivative.imag()).exponent())}));
+  }
 
   small_type last_value() const {
     const auto &z = this->values.back();
