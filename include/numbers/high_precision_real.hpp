@@ -614,6 +614,21 @@ namespace numbers
     return result;
   }
 
+  // a*a, which is faster than multiply(a, a, n) unless n is large
+  template <int N>
+  high_precision_real<N> square(const high_precision_real<N> &a, int n)
+  {
+    constexpr int max = high_precision_real<N>::parts;
+    high_precision_real<N> result;
+    detail::limb x[max], product[2 * max];
+    for (int i = 0; i < n; ++i)
+      x[i] = a[n - 1 - i];
+    detail::high_square(product, x, n);
+    for (int i = 0; i < n; ++i)
+      result[i] = product[2 * (n - 1) - i];
+    return result;
+  }
+
   // a+b, or a-b if `subtract`
   template <int N>
   high_precision_real<N> add(const high_precision_real<N> &a,

@@ -274,10 +274,30 @@ template <int Used, int Parts> void test_variable_precision() {
     check(multiply(a, b, Used), x * y);
     check(add(a, b, Used), x + y);
     check(add(a, b, Used, true), x - y);
-    const auto p = numbers::pow<3>(std::complex<Large>{a, b}, Used);
-    const auto q = numbers::pow<3>(std::complex<Small>{x, y});
-    check(p.real(), q.real());
-    check(p.imag(), q.imag());
+    // These can both be too small by a few units in the last part
+    const Large error = add(square(a, Used), multiply(a, a, Used), Used, true);
+    for (int i = 0; i < Used - 1; ++i)
+      assert(error[i] == 0);
+    assert(error[Used - 1] <= Used);
+    // These can use a different algorithm, so be rounded differently. The errors
+    // are multiplied by a and b, which are less than 1000.
+    auto check_close = [&](const Large &actual, const Small &expected,
+                           std::uint64_t max_error) {
+      const Large e = add(actual, Large{expected}, Used, true);
+      for (int i = 0; i < Used - 1; ++i)
+        assert(e[i] == 0);
+      assert(e[Used - 1] <= max_error);
+      for (int i = Used; i < Parts; ++i)
+        assert(actual[i] == 0);
+    };
+    const std::complex<Large> z{a, b};
+    const std::complex<Small> w{x, y};
+    const auto z2 = numbers::pow<2>(z, Used), z3 = numbers::pow<3>(z, Used);
+    const auto w2 = numbers::pow<2>(w), w3 = numbers::pow<3>(w);
+    check_close(z2.real(), w2.real(), 4 * Used);
+    check_close(z2.imag(), w2.imag(), 4 * Used);
+    check_close(z3.real(), w3.real(), 10000 * Used);
+    check_close(z3.imag(), w3.imag(), 10000 * Used);
   }
 }
 

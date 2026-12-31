@@ -191,6 +191,13 @@ namespace numbers
     {
       const auto z = pow<Order / 2>(c, n);
       const R &x = z.real(), &y = z.imag();
+      if (detail::use_high_square(n))
+      {
+        const R x2 = square(x, n), y2 = square(y, n);
+        // 2xy = (x+y)^2 - x^2 - y^2
+        return {add(x2, y2, n, true),
+                add(square(add(x, y, n), n), add(x2, y2, n), n, true)};
+      }
       const R xy = multiply(x, y, n);
       return {multiply(add(x, y, n), add(x, y, n, true), n), add(xy, xy, n)};
     }

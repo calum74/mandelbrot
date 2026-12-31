@@ -1,5 +1,6 @@
 // Compares the quadratic and Karatsuba algorithms at various sizes. Use this to
-// choose karatsuba_threshold and high_mul_karatsuba_threshold.
+// choose karatsuba_threshold and high_mul_karatsuba_threshold, and to compare
+// 3 squares with 2 multiplications for use_high_square().
 
 #include "numbers/limb_arithmetic.hpp"
 
@@ -34,7 +35,7 @@ int main() {
   std::cout << "Times in ns. 'Full' is the entire product, 'High' is the top half"
                " as used by high_precision_real\n"
             << " Limbs    Bits  Full:quadratic  Full:Karatsuba  High:quadratic"
-               "  High:Karatsuba\n"
+               "  High:Karatsuba  High:square\n"
             << std::fixed << std::setprecision(0);
 
   for (int n : {8, 12, 16, 17, 20, 22, 24, 26, 28, 33, 49, 65, 129, 257}) {
@@ -69,6 +70,9 @@ int main() {
               << std::setw(16) << time([&] {
                    high_mul(r.data(), a.data(), b.data(), n, 2 * n / 3,
                             scratch.data());
+                 })
+              << std::setw(13) << time([&] {
+                   high_square(r.data(), a.data(), n);
                  })
               << "\n";
   }

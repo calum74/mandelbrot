@@ -240,4 +240,64 @@ namespace numbers::detail
       }
     }
   }
+
+  // (s2,s1,s0) += a*b
+  inline void add_product(limb &s0, limb &s1, limb &s2, limb a, limb b)
+  {
+#if defined _MSC_VER
+    limb high, carry = 0;
+    const limb low = mul_wide(a, b, high);
+    s0 = add_carry(s0, low, carry);
+    s1 = add_carry(s1, high, carry);
+    s2 += carry;
+#else
+    // GCC is much slower using add_carry()
+    __uint128_t s = (__uint128_t)s1 << 64 | s0;
+    s2 += __builtin_add_overflow(s, (__uint128_t)a * b, &s);
+    s0 = s;
+    s1 = s >> 64;
+#endif
+  }
+
+  // Whether z^2 is faster using 3 calls to high_square() than 2 to high_mul().
+  // Larger sizes benefit from Karatsuba. Measured using test/bench_multiply.cpp.
+  constexpr bool use_high_square(int n) { return n >= 7 && n < 100; }
+
+  /*
+    Calculates the most-significant limbs of a[0..n) * a[0..n), for n >= 2.
+
+    The result has the same format and accuracy as high_mul(), but
+    a[i]*a[j] = a[j]*a[i] is only calculated once. Each limb of the result is
+    completed before the next one, so that the sum stays in registers.
+  */
+  inline void high_square(limb *r, const limb *a, int n)
+  {
+    limb s0 = 0, s1 = 0, s2 = 0; // The sum
+    for (int column = n - 2; column < 2 * n - 1; ++column)
+    {
+      // The sum of a[i]*a[j], where i+j = column and i<j
+      limb t0 = 0, t1 = 0, t2 = 0;
+      int i = column < n ? 0 : column - n + 1, j = column - i;
+      for (; i < j; ++i, --j)
+        add_product(t0, t1, t2, a[i], a[j]);
+      // Double it
+      t2 = t2 << 1 | t1 >> 63;
+      t1 = t1 << 1 | t0 >> 63;
+      t0 <<= 1;
+
+      if (i == j)
+        add_product(t0, t1, t2, a[i], a[i]);
+
+      limb carry = 0;
+      s0 = add_carry(s0, t0, carry);
+      s1 = add_carry(s1, t1, carry);
+      s2 += t2 + carry;
+
+      r[column] = s0;
+      s0 = s1;
+      s1 = s2;
+      s2 = 0;
+    }
+    r[2 * n - 1] = s0;
+  }
 }
