@@ -677,6 +677,35 @@ struct no_derivative {
 };
 
 /*
+  Advances an orbit and its derivative by one or more iterations, for
+  iterate_until_escaped(). `delta` is an upper bound on |delta|.
+
+  This is always inlined, because otherwise the orbit is stored in memory and
+  loaded again on every iteration, which takes twice as long.
+*/
+template <typename C, typename Orbit, typename Derivative, typename Detector>
+[[gnu::always_inline]] inline void
+advance_orbit(Orbit &orbit, Derivative &derivative, Detector &detector,
+              const bilinear_table *table, double delta, int max_iterations,
+              long *skipped) {
+  int length;
+  if (table)
+    if (auto *step = table->lookup(
+            orbit.reference_iteration(),
+            magnitude_bound(number_cast<C>(orbit.epsilon)), delta,
+            max_iterations - orbit.iteration(), length)) {
+      derivative.skip(*step);
+      orbit.skip(*step, length);
+      detector.iterations_skipped(length - 1);
+      if (skipped)
+        *skipped += length - 1;
+      return;
+    }
+  derivative.step(orbit);
+  ++orbit;
+}
+
+/*
   Advances `z` until its norm exceeds `max_norm`, returning true, or until it
   reaches `max_iterations`, returning false. Also returns false as soon as we can
   prove that `z` will never escape. `z` is only guaranteed to be up to date if it
@@ -703,26 +732,6 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
 
   if (table && table->empty())
     table = nullptr;
-
-  // Advances by one or more iterations
-  [[maybe_unused]] auto advance = [&](auto &orbit, auto &slope, double delta,
-                                      auto &detector) {
-    int length;
-    if (table)
-      if (auto *step = table->lookup(
-              orbit.reference_iteration(),
-              magnitude_bound(number_cast<C>(orbit.epsilon)), delta,
-              max_iterations - orbit.iteration(), length)) {
-        slope.skip(*step);
-        orbit.skip(*step, length);
-        detector.iterations_skipped(length - 1);
-        if (skipped)
-          *skipped += length - 1;
-        return;
-      }
-    slope.step(orbit);
-    ++orbit;
-  };
 
   if constexpr (std::is_same_v<C, std::complex<double>> &&
                 !std::is_same_v<C, DeltaType>) {
@@ -752,11 +761,14 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
           if (fast.iteration() >= detector.window_end() &&
               !detector.next_window(fast.iteration()))
             return false;
-          if (detector.is_interior(fast, norm))
+          // Passes a copy, so that `fast` can be kept in registers
+          if (detector.is_candidate(norm) &&
+              detector.is_interior(auto(fast), norm))
             return false;
           auto previous = fast;
           auto previous_derivative = fast_derivative;
-          advance(fast, fast_derivative, delta, detector);
+          advance_orbit<C>(fast, fast_derivative, detector, table, delta,
+                           max_iterations, skipped);
           if (std::abs(fast.epsilon.real()) + std::abs(fast.epsilon.imag()) <
               min_epsilon) {
             // This could have underflowed, so repeat this step using DeltaType
@@ -772,12 +784,14 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
         if (numbers::norm(*z) > max_norm)
           return true;
       }
-      advance(z, derivative, delta, detector);
+      advance_orbit<C>(z, derivative, detector, table, delta, max_iterations,
+                       skipped);
     }
   } else if constexpr (std::is_same_v<C, std::complex<double>>) {
     interior_detector<calculation::order> detector(z.iteration(),
                                                     max_iterations);
-    // Use a local copy so that it can be kept in registers
+    // Use a local copy so that it can be kept in registers. The detector needs its
+    // own copy.
     auto local = z;
     auto local_derivative = derivative;
     const double delta = magnitude_bound(local.get_delta());
@@ -785,9 +799,11 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
       if (local.iteration() >= detector.window_end() &&
           !detector.next_window(local.iteration()))
         return false;
-      if (detector.is_interior(local, norm))
+      if (detector.is_candidate(norm) &&
+          detector.is_interior(auto(local), norm))
         return false;
-      advance(local, local_derivative, delta, detector);
+      advance_orbit<C>(local, local_derivative, detector, table, delta,
+                       max_iterations, skipped);
     }
     z = local;
     derivative = local_derivative;
