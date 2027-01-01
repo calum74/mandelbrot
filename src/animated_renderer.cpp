@@ -1,3 +1,5 @@
+// Implements AnimatedRenderer: combines a view_animation with a shader.
+
 #include "animated_renderer.hpp"
 #include "calculation_metrics.hpp"
 #include "mandelbrot.hpp"
@@ -8,10 +10,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 using namespace std::literals::chrono_literals;
 
-void register_fractals(fractals::Registry &r);
 
 fractals::AnimatedRenderer::AnimatedRenderer(fractals::view_listener &listener)
     : listener(listener), colourMap{fractals::make_shader()},
@@ -38,7 +40,8 @@ void fractals::AnimatedRenderer::calculation_finished(
     // only ever increase the iterations.
     const bool fixed = fixed_iterations_view &&
                        fixed_iterations_view->same_view(view.get_coords());
-    if (!fixed && (metrics.fully_evaluated || new_iterations > iterations()))
+    if (auto_depth && !fixed &&
+        (metrics.fully_evaluated || new_iterations > iterations()))
       view.set_max_iterations(new_iterations);
     std::unique_lock<std::shared_mutex> lock(palette_mutex);
     // The gradient is chosen using the same depths as the colours.
@@ -58,11 +61,6 @@ void fractals::AnimatedRenderer::animation_finished(
 }
 
 void fractals::AnimatedRenderer::values_changed() { listener.values_changed(); }
-
-void fractals::AnimatedRenderer::smooth_zoom_to(
-    int x, int y, bool lockCenter,
-    std::optional<std::chrono::duration<double>> requested_duration) {
-}
 
 void fractals::AnimatedRenderer::cancel_animations() {
   view.stop_current_animation_and_set_as_current();
@@ -109,19 +107,6 @@ bool fractals::AnimatedRenderer::is_animating() const {
   return view.is_animating();
 }
 
-void fractals::AnimatedRenderer::discovered_depth(
-    const calculation_metrics &metrics) {
-  view.update_iterations(metrics);
-
-  if (!metrics.last_action_was_a_scroll && metrics.points_calculated > 1000 &&
-      metrics.min_depth > 0) {
-    std::unique_lock<std::shared_mutex> lock(palette_mutex);
-    const int offset = view.get_coords().depth_offset;
-    colourMap->maybeUpdateRange(metrics.min_depth + offset,
-                                metrics.max_depth + offset);
-  }
-}
-
 void fractals::AnimatedRenderer::enable_auto_gradient() {
   fractals::shader_parameters params;
   colourMap->getParameters(params);
@@ -134,11 +119,6 @@ void fractals::AnimatedRenderer::disable_auto_gradient() {
   colourMap->getParameters(params);
   params.auto_gradient = false;
   colourMap->setParameters(params);
-}
-
-void fractals::AnimatedRenderer::update_iterations(
-    const calculation_metrics &metrics) {
-  view.update_iterations(metrics);
 }
 
 numbers::radius fractals::AnimatedRenderer::radius() const {
@@ -236,12 +216,21 @@ void fractals::AnimatedRenderer::zoom_and_rotate(double ratio, double angle,
   view.zoom_and_rotate(ratio, angle, x, y);
 }
 
+void fractals::AnimatedRenderer::set_fixed_iterations(view_coords coords,
+                                                      int max_iterations) {
+  coords.max_iterations = max_iterations;
+  view.set_coords(coords, false); // Stops the calculation
+  fixed_iterations_view = coords;
+}
+
 void fractals::AnimatedRenderer::increase_iterations() {
-  view.increase_iterations();
+  set_fixed_iterations(
+      view.get_coords(),
+      2 * std::min(iterations(), std::numeric_limits<int>::max() / 4));
 }
 
 void fractals::AnimatedRenderer::decrease_iterations() {
-  view.decrease_iterations();
+  set_fixed_iterations(view.get_coords(), std::max(iterations() / 2, 1));
 }
 
 void fractals::AnimatedRenderer::load(const view_parameters &params) {
@@ -271,10 +260,7 @@ void fractals::AnimatedRenderer::set_coords(const view_coords &coords) {
 void fractals::AnimatedRenderer::go_to_clone(const view_coords &clone) {
   // Otherwise a few deep points would increase the iterations, and even more so
   // for clones of clones. The clone is shallower so it doesn't need any more.
-  auto coords = clone;
-  coords.max_iterations = iterations();
-  view.set_coords(coords, false); // Stops the calculation
-  fixed_iterations_view = coords;
+  set_fixed_iterations(clone, iterations());
   view.start_calculating();
 }
 
@@ -300,8 +286,7 @@ void fractals::AnimatedRenderer::set_fractal(const fractal &f,
 }
 
 void fractals::AnimatedRenderer::enable_auto_depth(bool enabled) {
-
-  // renderer->enable_auto_depth(enabled);
+  auto_depth = enabled;
 }
 
 void fractals::AnimatedRenderer::enable_symmetry(bool enabled) {

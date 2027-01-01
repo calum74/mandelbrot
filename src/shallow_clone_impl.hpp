@@ -12,9 +12,10 @@
 
     c1 = c0 + (z_j+p - z_j) / (dz_j/dc)
 
-  which we then refine by solving z_P-p(c1) = 0. See doc/shallow_clones.md. This works best when z_j+p is
-  close to z_j, meaning that the orbit is lingering around a repelling cycle of
-  period p. The match is never exact because c1 != c0.
+  which we then refine by solving z_P-p(c1) = 0. See doc/shallow_clones.md.
+
+  This works best when z_j+p is close to z_j, meaning that the orbit is lingering
+  around a repelling cycle of period p. The match is never exact because c1 != c0.
 
   Ideally p=1, but this isn't always possible. For example, near a period 3
   minibrot the orbit can spend a long time visiting 3 separate regions in turn,
@@ -171,7 +172,7 @@ private:
   }
 
   static delta_type step_derivative(const delta_type &z, const delta_type &dz) {
-    return normalize(calculation::A(z, dz));
+    return normalize(calculation::derivative(z, dz));
   }
 
   // dz_n+1/dz_n

@@ -1,3 +1,5 @@
+// Moves, zooms and rotates images.
+
 #include "view_pixmap.hpp"
 
 #include <algorithm>

@@ -1,3 +1,5 @@
+// How much of an image has been calculated, for displaying a progress bar.
+
 #pragma once
 #include "numbers/radius.hpp"
 

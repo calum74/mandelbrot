@@ -99,7 +99,8 @@ $\square$
 
 Making $i$ and $j$ implicit we get the familiar
 
-$$\begin{align}\epsilon_{n+1} = 2z_{n}\epsilon_{n}+ \epsilon_{n}^2 + \delta\end{align}$$ 
+$$\begin{align}\epsilon_{n+1} = 2z_{n}\epsilon_{n}+ \epsilon_{n}^2 + \delta\end{align}
+$$ 
 
 ## Polynomial approximation
 

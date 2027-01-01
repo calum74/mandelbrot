@@ -1,5 +1,6 @@
 // Tests views that are rotated
 
+#include "circle.hpp"
 #include "displayed_orbit.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
@@ -322,8 +323,7 @@ int main() {
   test_quarter_turn("Mandelbrot", mandelbrot_fractal, seahorse);
   test_quarter_turn("Deep", mandelbrot_fractal, deep_view());
   test_quarter_turn("Cubic", mandelbrot3_fractal, {0.4, 0.6, 0.3, 500});
-  test_quarter_turn("Mandeldrop", mandeldrop_fractal, {0, 1, 1, 500});
-  test_quarter_turn("Experimental", experimental_fractal, seahorse);
+  test_quarter_turn("Circle", circle_fractal, {0.3, 0.2, 1, 2});
   test_view();
   return 0;
 }

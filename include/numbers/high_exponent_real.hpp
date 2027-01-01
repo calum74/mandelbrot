@@ -1,3 +1,5 @@
+// Floating point numbers with a much larger range than a double.
+
 #pragma once
 
 #include <bit>
@@ -13,7 +15,13 @@ namespace numbers
 
   /*
     A high_exponent_real is a normal floating point number (like a double) with
-    extra precision for the exponent.
+    a separate exponent, so its value is mantissa * 2^exponent. This is for
+    distances in deep views, which would underflow.
+
+    Arithmetic doesn't normalize its results, because that's slow. So the mantissa
+    of the result can get too large or too small after a lot of multiplications,
+    unless normalize() is called regularly. If Normalized is true, then the
+    mantissa is always between 0.5 and 1, or 0.
   */
   template <std::floating_point Double = double, std::integral Exponent = int,
             bool Normalized = false>
@@ -64,6 +72,7 @@ namespace numbers
       assign(d0, e0);
     }
 
+    // This can overflow or underflow
     Double to_double() const { return std::ldexp(d, e); }
     Double mantissa() const { return d; }
     Exponent exponent() const { return e; }
@@ -287,19 +296,12 @@ namespace numbers
 
   using high_exponent_double = high_exponent_real<double, int, false>;
 
-  inline double rshift(double d, int n)
-  {
-    return d * std::pow(2,-n);
-  }
-
   template <std::floating_point D, typename E, bool Norm>
   double to_double(const high_exponent_real<D, E, Norm> &from) { return from.to_double(); }
 
   template <std::floating_point D, typename E, bool Norm>
   std::pair<D, E>
   mantissa_exponent(const high_exponent_real<D, E, Norm> &from) { return {from.mantissa(), from.exponent()}; }
-
-  // inline std::pair<double,int> mantissa_exponent(double d) { return {d,0}; }
 
   template <std::floating_point D, typename E, bool N, real From>
   struct number_cast_t<high_exponent_real<D, E, N>, From>

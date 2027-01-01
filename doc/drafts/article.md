@@ -1,4 +1,4 @@
-* Work in progress *
+*Work in progress*
 
 # So you want to view the Mandelbrot set?
 

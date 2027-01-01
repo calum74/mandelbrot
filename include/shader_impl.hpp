@@ -1,3 +1,6 @@
+// The implementation of `shader`. Use make_shader() to create one.
+
+#pragma once
 #include "shader.hpp"
 #include "shader_parameters.hpp"
 #include "gradient_stack.hpp"
@@ -24,7 +27,7 @@ private:
   void update_light_source();
 
   shader_parameters params;
-  const unsigned int numColours = 100;
+  const unsigned int numColours = 100; // The size of the palette
   std::vector<RGB> colours;
   gradient_stack gradients;
   unit_vector light_source;

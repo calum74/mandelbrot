@@ -1,3 +1,5 @@
+// Measures two fixed views. See also bench_bookmarks.cpp.
+
 #include "mandelbrot.hpp"
 #include "fractal_calculation.hpp"
 #include <atomic>

@@ -1,3 +1,5 @@
+// Navigates a view, by running a sequence of animations.
+
 #pragma once
 #include "view.hpp"
 #include "view_listener.hpp"
@@ -5,6 +7,12 @@
 
 namespace fractals {
 
+/*
+  A view that can run a sequence of animations, such as zooming continuously.
+
+  Each step zooms in x2. When a step finishes, a background thread starts the next
+  one. Most functions do the same as they do in `view`.
+*/
 class view_animation : public view_listener {
 public:
   view_animation(view_listener &listener);
@@ -28,20 +36,16 @@ public:
   void zoom(int x, int y, double ratio);
   void zoom_and_rotate(double ratio, double angle, double x, double y);
 
-  // Starts animating to the current position.
+  // Zooms from the initial view to the current position
   void animate_to_current_position();
 
+  // Keeps zooming in on a deep point in the image, or aborts current animation
   void navigate_randomly();
-
-  // Sets the mode to use
-  void set_quality_mode();
-  void set_smooth_mode();
-  void set_fast_mode();
 
   void set_threading(int);
   void enable_symmetry(bool enabled);
-  void enable_orbit_tree(bool enabled); // See view::enable_symmetry()
-  void set_fractal(const fractal &, bool, bool);
+  void enable_orbit_tree(bool enabled);
+  void set_fractal(const fractal &, bool init_coords, bool recalculate);
   int width() const;
   int height() const;
 
@@ -56,8 +60,6 @@ public:
   void set_coords(const view_coords &, bool recalculate);
 
   void set_max_iterations(int);
-  void increase_iterations();
-  void decrease_iterations();
   const view_pixmap &values() const;
 
   std::string get_fractal_name() const;
@@ -72,19 +74,17 @@ public:
   const calculation_metrics &get_metrics() const;
   calculation_progress get_progress() const;
 
-  // Deleteme!
-  void animate_to_center(std::chrono::duration<double> duration,
-                         bool wait_for_completion);
   bool is_animating() const;
   void stop_current_animation_and_set_as_current();
-  void update_iterations(const calculation_metrics &);
   void start_calculating();
 
   // If the current values (interpolated or not) are a result of a completed
   // calculation
   bool fully_calculated() const;
 
-  // Can just assign to these directly as needed:
+  // How long it takes to zoom in x2, when zooming once, towards the cursor, and to a
+  // fixed position. These can be changed at any time. If `wait_for_completion`, then
+  // each step also waits until the next image has been calculated.
   std::chrono::duration<double> zoom_step_duration, navigate_step_duration,
       animate_step_duration;
   bool wait_for_completion;

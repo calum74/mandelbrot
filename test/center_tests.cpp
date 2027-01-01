@@ -1,5 +1,6 @@
 // Tests finding the center of rotational symmetry.
 
+#include "circle.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
 #include "rotational_center.hpp"
@@ -170,7 +171,7 @@ void test_view() {
   view.set_fractal(mandelbrot_fractal, true, false);
 
   assert(view.get_fractal_power() == 2);
-  view.set_fractal(mandeldrop_fractal, true, false);
+  view.set_fractal(circle_fractal, true, false);
   assert(view.get_fractal_power() == 0);
   view.set_fractal(mandelbrot_fractal, true, false);
 

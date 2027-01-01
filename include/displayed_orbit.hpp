@@ -1,3 +1,5 @@
+// Finds the orbit of a point, for drawing it on top of the image.
+
 #pragma once
 #include "view_coords.hpp"
 

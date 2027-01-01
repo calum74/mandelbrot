@@ -1,3 +1,5 @@
+// Implements shader.
+
 #include "shader_impl.hpp"
 #include "view_parameters.hpp"
 

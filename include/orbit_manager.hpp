@@ -1,3 +1,5 @@
+// Chooses, calculates and reuses reference orbits, see doc/theory.md.
+
 #pragma once
 #include "orbit.hpp"
 #include <future>

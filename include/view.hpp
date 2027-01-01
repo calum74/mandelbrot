@@ -1,3 +1,5 @@
+// Displays a fractal: calculates images in the background, and animates them.
+
 #pragma once
 #include "calculation_metrics.hpp"
 #include "calculation_progress.hpp"
@@ -16,21 +18,36 @@ namespace fractals {
 class view_listener;
 
 /*
-This is currently a work in progress.
+  An image of a fractal, that's calculated in the background.
 
-Manages the multithreaded calculation and animation
+  Zooming displays an animation of the previous image at the same time as
+  calculating the next one. Whatever is already known is reused, so scrolling only
+  calculates the new pixels.
+
+  The listener is called from other threads, but all other functions should be
+  called from one thread unless they say otherwise. See view_animation for
+  combining animations, and doc/architecture.md for how this uses threads.
 */
 class view {
 public:
   view();
   ~view();
 
+  // The image to display. This changes at any time during a calculation or an
+  // animation, so can contain a mixture of old and new pixels.
   view_pixmap values;
 
   // `pixel_aspect` is the height of a pixel divided by its width
   void set_size(int w, int h, double pixel_aspect = 1.0);
+
+  // `init_coords` goes to the initial view. `recalculate` starts calculating.
   void set_fractal(const fractal &new_fractal, bool init_coords, bool recalculate);
+
+  // Must be called before anything else
   void set_listener(view_listener *);
+
+  // Goes straight to another view. Every pixel is calculated again, but the old
+  // image stays on display until then.
   void set_coords(const view_coords &new_coords, bool recalculate);
   void set_threading(int threads); // 0 for hardware
 
@@ -52,8 +69,12 @@ public:
   bool can_zoom_in() const;
 
   // Performs a smooth zoom x2 to the specified point.
+  // If `wait_for_completion`, then the animation doesn't finish until the next image
+  // has been calculated.
   void animate_to(int x, int y, std::chrono::duration<double> duration,
                   bool wait_for_completion);
+
+  // Zooms in on the center. `ratio` is the new radius divided by the old one.
   // `min_iterations` is a lower bound on the iterations for the new position,
   // for when the iterations found so far could be too low.
   void animate_to_center(std::chrono::duration<double> duration,
@@ -66,7 +87,8 @@ public:
                   std::chrono::duration<double> duration,
                   bool wait_for_completion);
 
-  // Performs an instant zoom in or out to the given point
+  // Performs an instant zoom in or out around the given point. `ratio` is the new
+  // radius divided by the old one, and is limited to between 0.5 and 2.
   // Cancels any animations in progress
   void zoom(int x, int y, double ratio);
 
@@ -76,24 +98,26 @@ public:
   // Cancels any animations in progress
   void zoom_and_rotate(double ratio, double angle, double x, double y);
 
-  // Performs an instant scroll to the given point
+  // Performs an instant scroll by the given number of pixels
   // Cancels any animations in progress
   void scroll(int dx, int dy);
 
+  // Stops at the image that's currently displayed, and calculates it
   void stop_current_animation_and_set_as_current();
+
+  // Calculates the image in the background, and then calls
+  // view_listener::calculation_finished()
   void start_calculating();
 
+  // The coordinates being calculated. During an animation, this is its destination.
   const view_coords &get_coords() const;
   const calculation_metrics &get_metrics() const;
 
   // Can be called from any thread at any time, and does not block
   calculation_progress get_progress() const;
 
-  void increase_iterations();
-  void decrease_iterations();
+  // Takes effect on the next calculation
   void set_max_iterations(int n);
-  bool get_auto_zoom(int &x, int &y);
-  void update_iterations(const calculation_metrics &);
   std::string get_fractal_name() const;
   std::string get_fractal_family() const;
   view_coords initial_coords() const;
@@ -104,6 +128,8 @@ public:
   int width() const { return values.width(); }
   int height() const { return values.height(); }
   bool is_animating() const;
+
+  // Whether the image on display came from a calculation that finished
   bool fully_calculated() const;
 
 private:
@@ -192,12 +218,11 @@ private:
   int kept_iterations = 0;
   double kept_zoom = 1;
 
-  class my_calculation_pixmap;
+  struct my_calculation_pixmap;
 
   int calculation_threads;
 
   void stop_calculating();
-  void start_animating();
   void stop_animating();
 
   void animation_thread();
@@ -214,6 +239,7 @@ private:
 
 };
 
+// Finds the range of depths in an image, and where its deepest points are
 void measure_depths(const view_pixmap & values, calculation_metrics &metrics);
 
 } // namespace fractals

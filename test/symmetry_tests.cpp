@@ -1,5 +1,6 @@
 // Tests copying pixels in views with a rotational symmetry.
 
+#include "circle.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
 #include "pixel_symmetry.hpp"
@@ -393,7 +394,7 @@ void test_view(bool orbit_tree) {
 
   view.set_fractal(mandelbrot3_fractal, true, true);
   assert(listener.wait().points_copied == 0);
-  view.set_fractal(mandeldrop_fractal, true, true);
+  view.set_fractal(circle_fractal, true, true);
   assert(listener.wait().points_copied == 0);
 }
 // Makes smooth_calculation too slow to finish

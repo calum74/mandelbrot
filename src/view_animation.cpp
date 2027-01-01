@@ -1,3 +1,5 @@
+// Implements view_animation. A thread starts each step of an animation.
+
 #include "view_animation.hpp"
 
 #include <algorithm>
@@ -59,28 +61,10 @@ void fractals::view_animation::enable_orbit_tree(bool enabled) {
   view.enable_orbit_tree(enabled);
 }
 
-void fractals::view_animation::animate_to_center(
-    std::chrono::duration<double> duration, bool wait_for_completion) {
-  view.animate_to_center(duration, wait_for_completion, 0.5);
-}
-
 void fractals::view_animation::start_calculating() { view.start_calculating(); }
-
-void fractals::view_animation::update_iterations(
-    fractals::calculation_metrics const &metrics) {
-  view.update_iterations(metrics);
-}
 
 void fractals::view_animation::set_max_iterations(int max) {
   view.set_max_iterations(max);
-}
-
-void fractals::view_animation::decrease_iterations() {
-  view.decrease_iterations();
-}
-
-void fractals::view_animation::increase_iterations() {
-  view.increase_iterations();
 }
 
 void fractals::view_animation::stop_current_animation_and_set_as_current() {
@@ -102,7 +86,6 @@ void fractals::view_animation::zoom_and_rotate(double ratio, double angle,
 void fractals::view_animation::scroll(int dx, int dy) { view.scroll(dx, dy); }
 
 void fractals::view_animation::set_size(int w, int h, double pixel_aspect) {
-  // TODO: Could be delayed until the next calculation
   view.set_size(w, h, pixel_aspect);
 }
 
@@ -242,9 +225,7 @@ void fractals::view_animation::animation_loop() {
                                estimate_iterations(new_r));
       } else {
         auto r = zoom_limit / current_r;
-        // TODO: Adjust animation duration on the last step
-        // otherwise the last step can appear to move more slowly.
-        // It's a cute bug that we could just keep.
+        // This is usually a smaller step in the same time, so looks slower
         view.animate_to_center(duration, wait, r.to_double(),
                                zoom_limit_iterations);
         mode = animation::none;

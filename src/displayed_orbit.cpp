@@ -1,3 +1,5 @@
+// Calculates an orbit at full precision, and maps it to pixels.
+
 #include "displayed_orbit.hpp"
 #include "mandelbrot_calculation.hpp"
 #include "orbit.hpp"
@@ -16,7 +18,9 @@ calculate_orbit(const fractals::view_coords &view, int w, int h, int x, int y,
   using delta_type = std::complex<delta_real>;
 
   const fractals::plane<high_precision_real, delta_real> coords(view, w, h);
-  const auto max_norm = coords.w * coords.h; // Not correct
+  // Nothing further from the start than the opposite corner can be visible. This is
+  // much faster than to_pixel(), and avoids overflow in deep views.
+  const auto max_norm = coords.w * coords.w + coords.h * coords.h;
   const auto start = coords(x, y);
 
   mandelbrot::basic_orbit<high_precision_type,
@@ -30,7 +34,7 @@ calculate_orbit(const fractals::view_coords &view, int w, int h, int x, int y,
     ++orbit;
 
     auto delta = numbers::number_cast<delta_type>(orbit.distance());
-    if (numbers::norm(delta) < max_norm) {
+    if (numbers::norm(delta) <= max_norm) {
       auto p = *orbit;
       if (auto pixel =
               coords.to_pixel(numbers::real_part(p), numbers::imag_part(p)))

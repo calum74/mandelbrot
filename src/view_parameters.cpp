@@ -1,3 +1,5 @@
+// Reads and writes view_parameters as text.
+
 #include "view_parameters.hpp"
 
 #include <iomanip>
@@ -24,9 +26,7 @@ std::ostream &fractals::operator<<(std::ostream &os,
 std::istream &fractals::operator>>(std::istream &is,
                                    fractals::view_parameters &vp) {
   std::string key, value;
-  char ch;
-  while (is) {
-    is >> key;
+  while (is >> key) {
     is.get();
     key.pop_back();
     if (key == "Version")
@@ -53,8 +53,4 @@ std::istream &fractals::operator>>(std::istream &is,
       break;
   }
   return is;
-}
-
-bool fractals::try_import(std::istream &is, fractals::view_parameters &vp) {
-  return false;
 }

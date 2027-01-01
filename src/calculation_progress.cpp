@@ -1,3 +1,5 @@
+// Estimates the time remaining.
+
 #include "calculation_progress.hpp"
 
 std::optional<double>

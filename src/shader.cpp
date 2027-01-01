@@ -1,3 +1,5 @@
+// The functions used by shader_impl to choose the colour of a pixel.
+
 #include "shader.hpp"
 #include <cmath>
 #include <random>

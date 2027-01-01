@@ -1,3 +1,5 @@
+// Forward declarations
+
 #pragma once
 
 namespace fractals

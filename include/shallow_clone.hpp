@@ -1,3 +1,5 @@
+// Finds similar views that are faster to calculate, see doc/shallow_clones.md.
+
 #pragma once
 #include "view_coords.hpp"
 

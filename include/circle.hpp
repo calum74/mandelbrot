@@ -6,6 +6,7 @@
     fractal are hidden in the implementation file (circle.cpp)
 */
 
+#pragma once
 #include "mandelbrot_fwd.hpp"
 
 extern const fractals::fractal &circle_fractal;

@@ -1,4 +1,4 @@
-// Lists the Mandelbrot fractals for embedding in an application
+// The Mandelbrot set, and the sets z -> z^n + c for n = 3 to 7.
 
 #pragma once
 
@@ -6,13 +6,8 @@
 
 extern const fractals::fractal &mandelbrot_fractal;
 
-// No longer offered by the applications, so only used by the tests.
-extern const fractals::fractal &mandeldrop_fractal;
-
 extern const fractals::fractal &mandelbrot3_fractal;
 extern const fractals::fractal &mandelbrot4_fractal;
 extern const fractals::fractal &mandelbrot5_fractal;
 extern const fractals::fractal &mandelbrot6_fractal;
 extern const fractals::fractal &mandelbrot7_fractal;
-extern const fractals::fractal &mandelbrot_imprecise;
-extern const fractals::fractal &experimental_fractal;

@@ -60,8 +60,8 @@ int main() {
   // To get the deep zooms, high precision arithmetic is needed.
   // A `double` datatype is only good up to about a radius of 1e-14.
   // Instead, we have implemented a very basic data-type for high-precision
-  // arithmetic, where the template parameter specifies the number of 64-bit
-  // integers used to store the number.
+  // arithmetic, where the template parameter specifies the number of bits after
+  // the point.
   using R = numbers::high_precision_real<640>;
 
   // You can convert high_precision_real to and from strings using iostreams
@@ -90,41 +90,19 @@ int main() {
   auto stored_orbit = mandelbrot::make_stored_orbit<std::complex<double>>(
       reference_orbit, 100, stop);
 
-  // Now, create a "relative orbit", which is a low-precision delta {0.01,0.01},
-  // relative to our reference orbit.
+  // Now, create an orbit which is a small distance {0.01,0.01} from our reference
+  // orbit. We can iterate it as if it were a normal orbit, but it only uses
+  // low-precision arithmetic.
+  auto relative = mandelbrot::make_perturbation_orbit<std::complex<double>>(
+      stored_orbit, std::complex<double>{0.01, 0.01});
 
-  // Now we can iterate the relative orbit as if were a normal orbit.
-
-  // The advanced algorithms can use Taylor series to skip large numbers of
-  // iterations
-
-  // Compute the Taylor series coefficients for the given reference orbit.
-  mandelbrot::stored_taylor_series_orbit<
-      std::complex<double>, std::complex<double>, std::complex<double>,
-      mandelbrot::basic_orbit<std::complex<R>,
-                              mandelbrot::mandelbrot_calculation<2>>,
-      3, 20, 100>
-      taylor_series{reference_orbit, 100, stop};
-
-  // Construct a relative orbit to the reference orbit.
-  // This automatically skips some iterations in the orbit, given by
-  // iteration() to give you the actually iteration number.
-  auto relative =
-      taylor_series.make_relative_orbit({0.01, 0.01}, 100, iterations, true);
-  iterations = relative.iteration();
-
-  std::cout << "Skipped " << iterations << " iterations\n";
-
-  // Iterate the relative orbit as before, using perturbation.
-  while (!mandelbrot::escaped(*relative) && iterations < 100) {
-    ++iterations;
+  while (!mandelbrot::escaped(*relative) && relative.iteration() < 100)
     ++relative;
-  }
 
-  std::cout << "Escaped after " << iterations << " iterations\n";
+  std::cout << "Escaped after " << relative.iteration() << " iterations\n";
 
-  // Bilinear approximation is another way to skip iterations, which works
-  // anywhere in the orbit. This is what we use to draw the Mandelbrot set.
+  // Bilinear approximation skips many iterations at once, anywhere in the orbit.
+  // This is what we use to draw the Mandelbrot set.
 
   // Store the reference orbit, together with a table of steps.
   mandelbrot::stored_bilinear_orbit<

@@ -1,7 +1,10 @@
-// Tests the iteration depth when calculations are aborted by an animation.
+// Tests AnimatedRenderer and view_animation: automatic depth and colours,
+// animations, and the zoom limit. Also tests the registry and metrics.
 
 #include "animated_renderer.hpp"
+#include "circle.hpp"
 #include "fractal_calculation.hpp"
+#include "mandelbrot.hpp"
 #include "shader_parameters.hpp"
 #include "view_animation.hpp"
 
@@ -502,6 +505,103 @@ void test_zoom_limit() {
   wait_for([&] { return renderer.fully_calculated(); });
 }
 
+// The maximum iterations only change automatically if automatic depth is enabled
+// and they weren't chosen for this view
+void test_iterations() {
+  two_depths_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+  auto calculate = [&] {
+    const int finished = listener.finished;
+    renderer.calculate_async();
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (listener.finished == finished || !renderer.fully_calculated()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+  constexpr int initial = 100000;
+  renderer.resize(64, 64);
+  renderer.set_fractal(two_depths_fractal{}, true);
+  renderer.cancel_animations();
+
+  renderer.enable_auto_depth(false);
+  renderer.view.set_coords({0.0, 0.0, 2.0, initial}, false);
+  calculate();
+  assert(renderer.iterations() == initial);
+
+  assert(renderer.fully_calculated());
+  renderer.enable_auto_depth(true);
+  renderer.view.set_coords({0.0, 0.0, 2.0, initial}, false);
+  assert(!renderer.fully_calculated()); // Not the previous image
+  calculate();
+  const int automatic = renderer.iterations();
+  assert(automatic < initial);
+
+  renderer.increase_iterations();
+  assert(renderer.iterations() == 2 * automatic);
+  calculate();
+  assert(renderer.iterations() == 2 * automatic);
+
+  renderer.decrease_iterations();
+  renderer.decrease_iterations();
+  calculate();
+  assert(renderer.iterations() == automatic / 2);
+
+  // The limits
+  for (int i = 0; i < 40; ++i)
+    renderer.decrease_iterations();
+  assert(renderer.iterations() == 1);
+  for (int i = 0; i < 40; ++i)
+    renderer.increase_iterations();
+  assert(renderer.iterations() >= 1 << 29);
+
+  // Another view chooses its own iterations
+  renderer.view.set_coords({0.1, 0.0, 2.0, initial}, false);
+  calculate();
+  assert(renderer.iterations() == automatic);
+}
+
+// The metrics include how many iterations were needed
+void test_average_iterations() {
+  std::atomic<bool> stop = false;
+  auto factory = mandelbrot_fractal.create();
+  const fractals::view_coords coords{-0.75, 0.1, 0.05, 1000};
+  constexpr int size = 64;
+  auto average = [&] {
+    auto calculation = factory->create(coords, size, size, stop);
+    assert(calculation->average_iterations() == 0);
+    for (int y = 0; y < size; ++y)
+      for (int x = 0; x < size; ++x)
+        calculation->calculate(x, y);
+    assert(calculation->average_skipped() <= calculation->average_iterations());
+    return calculation->average_iterations();
+  };
+  const double expected = average();
+  assert(expected > 1);
+  assert(average() == expected); // Starts again for each image
+
+  auto calculation = factory->create(coords, size, size, stop);
+  const std::vector<char> needed(size * size, 1);
+  calculation->calculate_tiles(needed, 2, stop, [](auto) {});
+  assert(std::abs(calculation->average_iterations() - expected) <
+         0.01 * expected);
+  assert(calculation->average_skipped() > 0);
+  assert(calculation->average_skipped() <= calculation->average_iterations());
+}
+
+// Names are stored in bookmarks, so old names must still work
+void test_registry() {
+  auto registry = fractals::make_registry();
+  assert(!registry->lookup("Mandelbrot set"));
+  registry->add(mandelbrot_fractal);
+  registry->add(mandelbrot5_fractal);
+  registry->add(circle_fractal);
+  for (auto &[name, fractal] : registry->listFractals())
+    assert(registry->lookup(name) == &fractal);
+  assert(registry->lookup("Mandelbox (power 5)") == &mandelbrot5_fractal);
+  assert(registry->lookup("Unknown") == &mandelbrot_fractal);
+}
+
 void test_empty_range() {
   auto shader = fractals::make_shader();
   fractals::shader_parameters before, after;
@@ -515,6 +615,9 @@ void test_empty_range() {
 
 int main() {
   test_scale_palette_during_calculation();
+  test_iterations();
+  test_average_iterations();
+  test_registry();
   test_empty_range();
   test_gradient_when_rotating();
   test_reset_gradient();

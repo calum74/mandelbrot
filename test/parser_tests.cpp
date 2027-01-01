@@ -1,7 +1,13 @@
+// Tests reading numbers and view_parameters.
+
 #include "numbers/high_exponent_real.hpp"
 #include "view_parameters.hpp"
 #include "numbers/real_number.hpp"
+
+#undef NDEBUG
+#include <cassert>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 
 auto test1 = "Location:\n"
@@ -43,8 +49,7 @@ int main() {
   {
     std::stringstream ss(test1);
     fractals::view_parameters p1;
-    try_import(ss, p1);
-    ss >> p1;
+    ss >> p1; // Unrecognized text is ignored
     std::cout << p1 << std::endl;
   }
 }

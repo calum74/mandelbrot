@@ -14,11 +14,7 @@ The article mixes three kinds of statement: established theorems, which are cite
 
 ## Notation
 
-We use the generalised Mandelbrot set $z \rightarrow z^N + c$, where $N=2$ is the usual case. The orbit of the critical point is
-
-$$z_0 = 0, \qquad z_{n+1} = z_n^N + c$$
-
-and we write $z_n(c)$ when we need to say which $c$ we mean. We need two derivatives:
+This article uses the same symbols as the [other pages](theory.md#notation), for the set $z \rightarrow z^N + c$. We write $z_n(c)$ for iteration $n$ of the orbit of $c$, because several different $c$ are involved. We need two derivatives, which are also explained in [symmetry](symmetry.md#returning-to-0):
 
 - $B_n = dz_n/dc$, which says how far $z_n$ moves when we move $c$. It satisfies $B_0=0$ and $B_{n+1} = Nz_n^{N-1}B_n + 1$.
 - $A_n = dz_n/dz_1 = \prod_{i=1}^{n-1} N z_i^{N-1}$, which says how far $z_n$ moves when we move the start of the orbit but keep $c$ fixed.
@@ -87,15 +83,19 @@ Finding $c_1$ tells us where to look, but not how much to magnify. A single numb
 
 ### Returns to zero
 
-Consider a point $c_0 + d$ close to the nucleus. When its orbit first returns to the neighbourhood of 0, it's at $w_1 \approx Bd$. The next lap raises this to the power of $N$, then multiplies it by $A$, giving
+Consider a point $c_0 + d$ close to the nucleus. When its orbit first returns to the neighbourhood of 0, it's at $w_1 \approx Bd$. After that, each lap of the orbit gives
 
-$$w_{k+1} \approx A w_k^N + Bd. \tag{4}$$
+$$
+w_{k+1} \approx A w_k^N + Bd \tag{4}
+$$
 
-If we substitute $w = A^{-1/(N-1)}x$ then this becomes $x_{k+1} = x_k^N + \gamma$, where
+This is [derived on the symmetry page](symmetry.md#returning-to-0), which also shows that the size and orientation of the minibrot are given by the complex number
 
-$$\gamma = d/s, \qquad s = \frac{1}{B A^{1/(N-1)}}.$$
+$$
+s = \frac{1}{B A^{1/(N-1)}}
+$$
 
-This is the original Mandelbrot iteration again. It explains why there is a minibrot here, and shows that its size and orientation are given by the complex number $s$. This argument is known as renormalisation, and is made rigorous by Douady and Hubbard's theory of polynomial-like mappings [3]. For $N=2$, $s = 1/(AB)$ is the same as the size estimate $1/(\beta\Lambda^2)$ that is widely used in fractal software [4, 5], because $\Lambda = A$ and $\beta = B/A$.
+That argument is known as renormalisation, and is made rigorous by Douady and Hubbard's theory of polynomial-like mappings [3]. For $N=2$, $s = 1/(AB)$ is the same as the size estimate $1/(\beta\Lambda^2)$ that is widely used in fractal software [4, 5], because $\Lambda = A$ and $\beta = B/A$.
 
 ### Matching the returns
 
@@ -182,7 +182,7 @@ Then check that the whole orbit of $c_1$ really does follow the orbit of $c_0$, 
 
 Estimate $m$ by following the size of the view, starting from $|w_1| = r|B|$ and applying (4), and counting how many times it passes the skip while still small.
 
-This is only an estimate. So calculate $f_{m-1}$, $f_m$ and $f_{m+1}$ using (6), and test each of them: pick 150 points in the original view, transform them by $f$, and compare the escape times in the two views. The points are iterated relative to the two nuclei, going back to the start of the reference orbit when necessary (see [orbit resetting](orbit_resetting.md) and [9]). The best rank correlation wins. If it's less than 0.6 then the clone is rejected, and the search continues.
+This is only an estimate. So calculate $f_{m-1}$, $f_m$ and $f_{m+1}$ using (6), and test each of them: pick 150 points in the original view, transform them by $f$, and compare the escape times in the two views. The points are iterated relative to the two nuclei, going back to the start of the reference orbit when necessary (see [rebasing](theory.md#rebasing) and [9]). The best rank correlation wins. If it's less than 0.6 then the clone is rejected, and the search continues.
 
 ### 6. Transform the view
 

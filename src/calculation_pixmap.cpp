@@ -1,3 +1,5 @@
+// Calculates, copies or fills in every pixel of an image.
+
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
 #include <algorithm>
@@ -80,12 +82,10 @@ void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
 
   update_depths(depth);
 
-#if 1
   if (stride > 1 && x > 0 && y > 0) {
     maybe_fill_region(x - stride, y - stride, x, y);
     interpolate_region_smooth(x - stride, y - stride, x, y);
   }
-#endif
 }
 
 void fractals::calculation_pixmap::update_depths(double depth) {
@@ -161,7 +161,7 @@ bool fractals::calculation_pixmap::calculate_tiles(int threads,
     return false;
   tile_complete(known);
   if (!stop)
-    layer_complete2(1);
+    image_updated(1);
   return true;
 }
 
@@ -179,9 +179,8 @@ bool fractals::calculation_pixmap::maybe_fill_region(int x0, int y0, int x1,
   if (c00.error > 0 || c10.error > 0 || c01.error > 0 || c11.error > 0)
     return false;
 
-  // If all 4 corners have the same colour, claim that the filled in colour is
-  // accurate and does not need to be recalculated 1 means more speed 0 means
-  // more accuracy
+  // Keep the error of 0, so that the rest of the square isn't calculated. This is
+  // much faster inside the set, but can miss a very thin part of its outside.
   if (c00.value == c10.value && c00.value == c11.value &&
       c00.value == c01.value) {
     for (int j = y0; j <= y1; ++j)
@@ -220,59 +219,11 @@ void fractals::calculation_pixmap::interpolate_region_smooth(int x0, int y0,
   }
 }
 
-void fractals::calculation_pixmap::interpolate_region(int cx, int cy, int x0,
-                                                      int y0, int x1, int y1) {
-  // This function isn't used
-
-  auto &c = pixels(cx, cy);
-  assert(x0 >= 0);
-  assert(x1 < pixels.width());
-  assert(y0 >= 0);
-  assert(y0 < pixels.height());
-
-  // Solid colour
-  for (int j = y0; j <= y1; ++j) {
-    int dy = j - cy;
-    int ey = dy < 0 ? -dy : dy;
-    for (int i = x0; i <= x1; ++i) {
-      int dx = i - cx;
-      int ex = dx < 0 ? -dx : dx;
-      int error = ex + ey; // Manhattan distance
-      auto &p = pixels(i, j);
-      // This gives the artistic effects on the zoom
-      if (error < p.error) {
-        p = c;
-        p.error = error;
-      }
-    }
-  }
-}
-
 double fractals::fractal_calculation::average_iterations() const { return 0; }
 
 double fractals::fractal_calculation::average_skipped() const { return 0; }
 
-void fractals::fractal_calculation::initialize(const view_coords &c, int x,
-                                               int y, std::atomic<bool> &stop) {
-}
-
 void fractals::calculation_pixmap::layer_complete(int stride,
                                                   std::atomic<bool> &stop) {
-
-#if 0
-  // Problem is that this is single-threaded
-  // We can disable this but it leaves bad blocks in the image
-  if (stride > 1) {
-    rendering_sequence tmp_seq(width, height, stride);
-    int x, y, s;
-    bool c;
-    while (tmp_seq.next(x, y, s, c) && !stop)
-      if (x > 0 && y > 0) {
-        maybe_fill_region(x - stride, y - stride, x, y);
-        interpolate_region_smooth(x - stride, y - stride, x, y);
-      }
-  }
-#endif
-
-  layer_complete2(stride);
+  image_updated(stride);
 }

@@ -1,3 +1,5 @@
+// Maps pixels to points in the fractal.
+
 #pragma once
 #include "view_coords.hpp"
 #include "numbers/number_cast.hpp"
@@ -14,6 +16,9 @@ template <typename T, typename Tag = void> struct point {
 // A plane maps points in the display to points in the fractal.
 // The imaginary axis points up, but display rows are numbered downwards, so dy is
 // negative. The display can also be rotated, see `view_coords::rotation`.
+//
+// C1 is the type of positions, and C2 is the type of distances, which can be less
+// precise but need a larger range of exponents.
 template <typename C1, typename C2> class plane {
   public:
   // The position of the top left corner of the display
@@ -21,7 +26,7 @@ template <typename C1, typename C2> class plane {
 
   // The size of the display and of its pixels, along the edges of the display
   C2 w, h, dx, dy;
-  int pw, ph;
+  int pw, ph; // In pixels
 
   // The cosine and sine of the rotation
   C2 cos, sin;
@@ -51,6 +56,7 @@ template <typename C1, typename C2> class plane {
     return rotate(dx * C2(x), dy * C2(y));
   }
 
+  // Gets the point in the fractal at the pixel (x,y)
   point<C1> operator()(int x, int y) const {
     auto d = get_delta(x, y);
     return {x0 + numbers::number_cast<C1>(d.x),

@@ -2,7 +2,19 @@
     An orbit is an infinite sequence of complex numbers modelled as a C++
     forward iterator or random-access iterator.
 
-    The first element of an orbit is 0.
+    The first element of an orbit is 0, and the second is c.
+
+    This contains the different ways of calculating orbits. doc/theory.md explains
+    how they work:
+
+    basic_orbit            z -> z^N + c, using any type of number
+    stored_orbit           Remembers a basic_orbit, using a lower precision
+    stored_bilinear_orbit  A stored_orbit that stops at its period, with a table
+                           for skipping iterations
+    perturbation_orbit     An orbit relative to a stored orbit
+    orbit_derivative       The derivative of a perturbation_orbit
+
+    iterate_until_escaped() calculates a whole perturbation_orbit.
 
     The current value of the orbit is given by operator*()
     The orbit is advanced using operator++().
@@ -73,7 +85,6 @@ public:
   // The size of the numbers, or 0 if it can't be changed
   int get_parts() const { return parts; }
 
-  void reset() { z = 0; }
 
   const value_type &operator*() const { return z; }
 
@@ -104,85 +115,6 @@ template <Calculation C, complex T>
 basic_orbit<T, C> make_basic_orbit(const T &c) {
   return {c};
 }
-
-/*
-  An orbit which is converts its values to a different datatype.
-  Generally useful when exposing a high-precision orbit into
-  a lower-precision form.
-
-  complex is a lower-precision complex number (e.g. std::complex<double>)
-  ReferenceOrbit is a high precision orbit (e.g.
-  basic_orbit<std::complex<high_precision_real<>>>)
-*/
-template <complex T, IteratedOrbit ReferenceOrbit> class converted_orbit {
-public:
-  converted_orbit() = default;
-  converted_orbit(const ReferenceOrbit &r) : reference(r) {}
-
-  using value_type = T;
-  using calculation = typename ReferenceOrbit::calculation;
-
-  value_type operator*() const { return number_cast<value_type>(*reference); }
-
-  converted_orbit &operator++() {
-    ++reference;
-    return *this;
-  }
-
-private:
-  ReferenceOrbit reference;
-};
-
-/*
-  An orbit which is calculated internally to a high precision, but yields a
-  low-precision sequence. Most algorithms don't need the
-  high-precision number.
- */
-template <complex LowPrecisionComplex, complex HighPrecisionComplex,
-          Calculation C>
-using high_precision_orbit =
-    converted_orbit<LowPrecisionComplex, basic_orbit<HighPrecisionComplex, C>>;
-
-template <complex OrbitType, IteratedOrbit ReferenceOrbit,
-          complex DeltaType = OrbitType>
-class naive_relative_orbit {
-public:
-  using value_type = OrbitType;
-  using delta_type = DeltaType;
-  using epsilon_type = delta_type;
-  using reference_orbit_type = ReferenceOrbit;
-  using calculation = typename reference_orbit_type::calculation;
-
-  naive_relative_orbit(reference_orbit_type ref, delta_type delta)
-      : reference_orbit(ref), delta{delta}, epsilon{} {}
-
-  naive_relative_orbit(const naive_relative_orbit &other)
-      : reference_orbit(other.reference_orbit), delta(other.delta), epsilon{} {}
-
-  void reset() {
-    reference_orbit.reset();
-    epsilon = {};
-  }
-
-  value_type operator*() const {
-    return *reference_orbit + number_cast<value_type>(epsilon);
-  }
-
-  value_type reference_z() const { return *reference_orbit; }
-
-  naive_relative_orbit &operator++() {
-    epsilon = calculation::step_epsilon(*reference_orbit, epsilon, delta);
-    ++reference_orbit;
-    return *this;
-  }
-
-  value_type get_epsilon() const { return epsilon; }
-
-private:
-  reference_orbit_type reference_orbit;
-  delta_type delta;
-  epsilon_type epsilon;
-};
 
 /*
   The values of a stored orbit that are so close to 0 that they, or their norms,
@@ -395,63 +327,6 @@ private:
   }
 };
 
-template <IteratedOrbit Rel>
-naive_relative_orbit<typename Rel::value_type, Rel>
-make_naive_relative_orbit(Rel rel, auto delta) {
-  return {rel, delta};
-}
-
-/*
-  An orbit that also computes terms of a Taylor series approximation for
-  each iteration.
-
-  z = z_0 + A.delta + B.delta^2 + C.delta^3
-
-  No longer needed: only used by `stored_taylor_series_orbit`. The Mandelbrot
-  sets use bilinear approximation instead, see `stored_bilinear_orbit`.
-*/
-template <complex OrbitType, complex TermType, IteratedOrbit ReferenceOrbit,
-          int Terms>
-class taylor_series_orbit {
-public:
-  using value_type = OrbitType;
-  using term_type = typename numbers::normalized<TermType>::type;
-  using calculation = typename ReferenceOrbit::calculation;
-
-  std::array<term_type, Terms> terms;
-
-  taylor_series_orbit() = default;
-
-  taylor_series_orbit(ReferenceOrbit o) : orbit(o) {}
-
-  // Convert the high-precision value into a low-precision value
-  value_type operator*() const { return number_cast<value_type>(*orbit); }
-
-  // The value of the orbit, for when it could be too close to 0 for value_type
-  small_orbit_values::value_type small_value() const {
-    if constexpr (requires { orbit.small_value(); })
-      return number_cast<small_orbit_values::value_type>(orbit.small_value());
-    else
-      return number_cast<small_orbit_values::value_type>(*orbit);
-  }
-
-  taylor_series_orbit &operator++() {
-
-    // See
-    // https://en.wikipedia.org/wiki/Plotting_algorithms_for_the_Mandelbrot_set
-    if (const auto z = **this; small_orbit_values::is_small(z))
-      terms = calculation::delta_terms(number_cast<TermType>(small_value()),
-                                       terms);
-    else
-      terms = calculation::delta_terms(z, terms);
-    ++orbit;
-    return *this;
-  }
-
-private:
-  ReferenceOrbit orbit;
-};
-
 // An orbit that's relative to another reference orbit, so can be computed
 // using a low-precision complex number. ReferenceOrbit must be a
 // random-access orbit (supporting [])
@@ -463,7 +338,8 @@ public:
   using delta_type = DeltaType;
   using epsilon_type = delta_type;
 
-  perturbation_orbit() = default; // Not great.
+  // Must be assigned before it's used
+  perturbation_orbit() = default;
 
   perturbation_orbit(const ReferenceOrbit &ref, delta_type delta)
       : perturbation_orbit(ref, delta, 0, 0, {}) {}
@@ -477,15 +353,6 @@ public:
       epsilon = (*reference)[j] + number_cast<value_type>(epsilon);
       j = 0;
     }
-  }
-
-  // Constructs a perturbation orbit that has the same reference orbit
-  // and same iteration number, but now refers to a different delta.
-  perturbation_orbit
-  split_relative(delta_type delta_from_current_orbit,
-                 epsilon_type epsilon_from_current_orbit) const {
-    return {*reference, delta + delta_from_current_orbit, n, j,
-            epsilon_from_current_orbit + epsilon};
   }
 
   // The same orbit at the same iteration, but using a different type for delta
@@ -584,21 +451,22 @@ private:
     }
     if (j == (*reference).size() - 1 || escaped((*reference)[j]) ||
         numbers::norm(z) < numbers::norm(number_cast<value_type>(epsilon))) {
-      // We have exceeded the bounds of the current orbit
-      // We need to reset the current orbit.
-      // Thanks to
-      // https://github.com/ImaginaFractal/Algorithms/blob/main/Perturbation.cpp
-      // https://philthompson.me/2022/Perturbation-Theory-and-the-Mandelbrot-set.html
+      // Either we have reached the end of the reference orbit, or z is closer to 0
+      // than to the reference. Go back to the start of the reference, which is 0, so
+      // epsilon is the whole of z. See "Rebasing" in doc/theory.md.
       epsilon = z;
       j = 0;
     }
   }
 
-  int n, j;
-  delta_type delta;
+  int n; // The iteration of this orbit
+  int j; // The iteration of the reference orbit
+  delta_type delta; // The distance from the reference orbit's value of c
 
 public:
-  epsilon_type epsilon; // !! Bad encapsulation
+  // The distance from the reference orbit. Only change this using the functions
+  // above. It's public because iterate_until_escaped() depends on its size.
+  epsilon_type epsilon;
   const ReferenceOrbit *reference = 0;
 };
 
@@ -819,270 +687,5 @@ bool iterate_until_escaped(perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
   }
   return true;
 }
-
-// Finds the norm of the largest delta for which a Taylor series is accurate.
-//
-// No longer needed: only used by `stored_taylor_series_orbit`.
-template <int Precision1 = 10, int Precision2 = 100, complex TermType,
-          std::size_t Terms>
-typename TermType::value_type
-maximum_delta_norm(const std::array<TermType, Terms> &terms) {
-  using term_norm = typename TermType::value_type;
-
-  term_norm max_delta_norm = 0;
-  term_norm p1(Precision1);
-  term_norm p2(Precision2);
-  term_norm prev_norm = numbers::norm(terms[0]);
-
-  for (int i = 1; i < Terms - 1; i++) {
-    auto n = numbers::norm(terms[i]);
-    auto nr = prev_norm / (p1 * n);
-    prev_norm = n;
-    if (i == 1 || max_delta_norm > nr)
-      max_delta_norm = nr;
-  }
-  auto n = numbers::norm(terms[Terms - 1]);
-  auto nr = prev_norm / (p2 * n);
-
-  if (max_delta_norm > nr)
-    max_delta_norm = nr;
-
-  return max_delta_norm;
-}
-
-// Evaluates a Taylor series.
-//
-// No longer needed: only used by `stored_taylor_series_orbit`.
-template <complex DeltaType, complex TermType, std::size_t Terms>
-DeltaType evaluate_epsilon(DeltaType delta,
-                           const std::array<TermType, Terms> &terms) {
-  TermType d = number_cast<TermType>(delta);
-  TermType dc = d;
-  TermType result = terms[0] * dc;
-  for (int i = 1; i < Terms; ++i) {
-    d = d * dc;
-    result += terms[i] * d;
-  }
-  return number_cast<DeltaType>(result);
-}
-
-/*
-  A Taylor series orbit, which is a reference orbit together with the Taylor
-  series terms for each iteration. This allows for an efficient
-  (random-access) test.
-
-  complex is a lower-precision representation, e.g.
-  `std::complex<double>`
-
-  HighExponentComplex is used for the Taylor series terms, whose exponents can
-  often exceed a standard `double` data type.
-
-  ReferenceOrbit is the high-precision orbit.
-
-  No longer needed: only used by the Mandeldrop, which isn't offered by the
-  applications, and by the tests. The Mandelbrot sets use
-  `stored_bilinear_orbit` instead.
-*/
-template <complex OrbitType, complex DeltaType, complex TermType,
-          IteratedOrbit ReferenceOrbit, int Terms, int TermPrecision1,
-          int TermPrecision2>
-class stored_taylor_series_orbit {
-public:
-  using value_type = OrbitType;
-  using term_type = TermType;
-  using delta_type = DeltaType;
-  using epsilon_type = DeltaType;
-  using calculation = typename ReferenceOrbit::calculation;
-
-  stored_taylor_series_orbit() = default;
-  stored_taylor_series_orbit(ReferenceOrbit r) : reference(r) {}
-  stored_taylor_series_orbit(ReferenceOrbit r, int max_iterations,
-                             std::atomic<bool> &stop)
-      : reference(r) {
-    do {
-      get_next();
-    } while (!stop && entries.size() <= max_iterations &&
-             !escaped(values.back()));
-    // debug_terms();
-  }
-
-  auto epsilon(int i, delta_type delta, auto nd) const {
-    assert(i >= 0 && i < entries.size());
-    return entries.at(i).epsilon(delta, nd);
-  }
-
-  value_type operator[](int i) const {
-    assert(i >= 0 && i < values.size());
-    return values[i];
-  }
-
-  auto size() const { return entries.size(); }
-
-  // Only for values where small_orbit_values::is_small()
-  const auto &small_value(int n) const { return small_values[n]; }
-
-private:
-  // Finds the number of iterations it's safe to skip
-  // because we judge that we are sufficiently close to the reference orbit
-  epsilon_type find_iterations_to_skip(delta_type delta, int max,
-                                       int &iterations_skipped) const {
-    int min = 0;
-
-    // Step 1: Establish the max and min
-    epsilon_type epsilon = {};
-    int window_size = 4;
-    auto nd = numbers::norm(delta);
-
-    int skipped = iterations_skipped;
-
-    if (skipped > max)
-      skipped = max;
-    if (skipped >= this->entries.size())
-      skipped = static_cast<int>(this->entries.size()) - 1;
-
-    auto e = this->epsilon(skipped, delta, nd);
-    if (e && !escaped((*this)[skipped])) {
-      // Seek upwards
-      min = skipped;
-      epsilon = number_cast<epsilon_type>(*e);
-      for (int mid = skipped + window_size; mid < max;
-           mid += (window_size *= 2)) {
-        e = this->epsilon(mid, delta, nd);
-        if (e && !escaped((*this)[mid])) {
-          min = mid;
-          epsilon = *e;
-        } else {
-          max = mid;
-          break;
-        }
-      }
-    } else {
-      // Seek downwards
-      max = skipped;
-      for (int mid = skipped - window_size; mid >= 0;
-           mid -= (window_size *= 2)) {
-        e = this->epsilon(mid, delta, nd);
-        if (e && !escaped((*this)[mid])) {
-          min = mid;
-          epsilon = *e;
-          break;
-        } else {
-          max = mid;
-        }
-      }
-    }
-
-    // Step 2: Find the min using binary search
-    while (max - min > 4) {
-      int mid = (max + min) / 2;
-      auto e = this->epsilon(mid, delta, nd);
-      if (e && !escaped((*this)[mid])) {
-        min = mid;
-        epsilon = *e;
-      } else
-        max = mid;
-    }
-    iterations_skipped = min;
-
-    return epsilon;
-  }
-
-private:
-  // An `Entry` is the Taylor series terms (`terms`) for an iteration.
-  struct Entry {
-
-    using delta_norm = typename delta_type::value_type;
-    using term_norm = typename term_type::value_type;
-
-    std::array<typename normalized<term_type>::type, Terms> terms;
-    // The maximum delta for this term
-    // If we use a delta with a higher norm than this, we risk imprecision and
-    // therefore glitches
-    delta_norm max_delta_norm = 0;
-
-    Entry(const std::array<typename normalized<term_type>::type, Terms> &ts)
-        : terms(ts) {
-      // We'll look at the terms in the series to figure out what the maximum
-      // size of delta is for this term before imprecision sets in.
-      // Each term has a "norm" giving an indication of its size.
-      // We need to make sure that each term is sufficiently "small"
-      // relative to the previous term.
-      max_delta_norm = number_cast<delta_norm>(
-          maximum_delta_norm<TermPrecision1, TermPrecision2>(terms));
-    }
-
-    // Once a delta is too large for one iteration, it's too large for all
-    // subsequent iterations. If the reference orbit never escapes, then its
-    // terms can converge and look precise again, even for points that have left
-    // the reference orbit. find_iterations_to_skip() also relies on this order.
-    void limit_delta(const Entry &previous) {
-      // The first few iterations have no limit
-      if (numbers::isfinite(previous.max_delta_norm) &&
-          (!numbers::isfinite(max_delta_norm) ||
-           max_delta_norm > previous.max_delta_norm))
-        max_delta_norm = previous.max_delta_norm;
-    }
-
-    // Returns the epsilon, if it's accurate.
-    std::optional<epsilon_type> epsilon(delta_type delta, delta_norm nd) const {
-      if (nd > max_delta_norm)
-        return std::nullopt;
-      return number_cast<epsilon_type>(
-          evaluate_epsilon(number_cast<term_type>(delta), terms));
-    }
-  };
-
-  taylor_series_orbit<value_type, term_type, ReferenceOrbit, Terms> reference;
-
-  // The orbital values are stored separately from the (much larger) entries,
-  // because iterating a relative orbit only needs the values, and this is far
-  // better for the cache.
-  std::vector<value_type> values;
-  small_orbit_values small_values;
-  std::vector<Entry> entries;
-
-  void get_next() {
-    values.push_back(number_cast<value_type>(*reference));
-    if (small_orbit_values::is_small(values.back()))
-      small_values.push_back(static_cast<int>(values.size()) - 1,
-                             reference.small_value());
-    entries.push_back({reference.terms});
-    // The series is exact for iterations 0 and 1, and for iteration 2 if there
-    // are enough terms for (z+d)^N. After that, if there's no limit then the
-    // terms are 0 and don't show how accurate they are. This happens when the
-    // reference orbit is exactly 0 and the power is more than the number of
-    // terms: epsilon = d + d^5 + ..., but the terms are only d.
-    constexpr int exact = calculation::order <= Terms ? 3 : 2;
-    if (entries.size() > exact &&
-        !numbers::isfinite(entries.back().max_delta_norm))
-      entries.back().max_delta_norm = 0;
-    if (entries.size() > 1)
-      entries.back().limit_delta(entries[entries.size() - 2]);
-    ++reference;
-  }
-
-public:
-  using relative_orbit =
-      perturbation_orbit<value_type, epsilon_type, stored_taylor_series_orbit>;
-
-  // Returns a new relative orbit, with a certain number of iterations already
-  // skipped.
-  // - `limit` is the bailout value
-  // - `iterations_skipped` is an in/out value for the number of iterations
-  // already taken. It's used to optimize the search for the next iteration
-  // limit.
-  relative_orbit make_relative_orbit(delta_type delta, int limit,
-                                     int &iterations_skipped,
-                                     bool allow_skip) const {
-
-    auto s = allow_skip ? find_iterations_to_skip(delta, static_cast<int>(entries.size()),
-                                                  iterations_skipped)
-                        : epsilon_type{};
-    if (!allow_skip)
-      iterations_skipped = 0;
-    return {*this, number_cast<epsilon_type>(delta), iterations_skipped,
-            iterations_skipped, number_cast<epsilon_type>(s)};
-  }
-};
 
 } // namespace mandelbrot

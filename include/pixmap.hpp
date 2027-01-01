@@ -1,8 +1,11 @@
+// A 2D array.
+
 #pragma once
 
 #include <vector>
 
 namespace fractals {
+// Stored in rows. There is no bounds checking.
 template <typename T> class pixmap {
 public:
   pixmap() : w(0), h(0) {}
@@ -30,13 +33,8 @@ private:
   std::vector<T> pixels;
 };
 
-template <typename T1, typename T2, typename Fn>
-void map_pixmap(const pixmap<T1> &src, pixmap<T2> &dest, Fn fn) {
-  for (int j = 0; j < src.height(); ++j)
-    for (int i = 0; i < src.width(); ++i)
-      dest(i, j) = fn(src(i, j));
-}
-
+// Sets each pixel (i,j) in `dest` to fn(src(r*i+dx, r*j+dy)), rounded down, or to
+// `default_value` if that's outside. They must be the same size.
 template <typename T, typename Fn>
 void map_pixmap(const pixmap<T> &src, pixmap<T> &dest, double dx, double dy,
                 double r, Fn fn, T default_value) {

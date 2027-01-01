@@ -1,8 +1,12 @@
+// Creates a fractal that supports every precision, up to view_coords::precision.
+
 #pragma once
 
 #include "make_fractal.hpp"
 
 namespace fractals {
+    // `Fractal::precision<N>::type` is the implementation using numbers with N
+    // fractional bits. See mandelbrot_generator in mandelbrot.cpp.
     template <typename Fractal>
     detail::MultiPrecisionFractal<
         typename Fractal::template precision<50>::type, typename Fractal::template precision<128>::type,

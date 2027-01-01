@@ -1,8 +1,12 @@
+// Colours, stored as 0xRRGGBB.
+
 #pragma once
 #include <cstdint>
 
 namespace fractals {
 using RGB = std::int32_t;
+
+// Each component is 0-255
 constexpr RGB make_rgb(int r, int g, int b) { return (r << 16) | (g << 8) | b; }
 
 inline int red(RGB i) { return 0xff & (i >> 16); }

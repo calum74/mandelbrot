@@ -1,5 +1,5 @@
 /*
-  Additional utilities and algorithms for dealing with complex numbers.
+  Arithmetic for complex numbers made from any of the real types in this library.
 */
 
 #pragma once
@@ -53,6 +53,7 @@ namespace numbers
     return {T(k) * real_part(c), T(k) * imag_part(c)};
   }
 
+  // a*b. This is faster than std::complex, which checks for infinities.
   template <typename T>
   std::complex<T> mul(const std::complex<T> &a, const std::complex<T> &b)
   {
@@ -60,10 +61,10 @@ namespace numbers
             imag_part(a) * real_part(b) + real_part(a) * imag_part(b)};
   }
 
-  // inline double to_double(double d) { return d; }
   inline double to_double(float f) { return f; }
 
-  // Specialise this because std::complex does incompatible things
+  // The operators of std::complex only work with built-in types, and both sides
+  // must be the same type. These are for high_exponent_real.
   template <typename D, typename E, bool N1, bool N2>
   std::complex<numbers::high_exponent_real<D, E, false>>
   operator*(std::complex<numbers::high_exponent_real<D, E, N1>> a,
@@ -73,7 +74,6 @@ namespace numbers
             a.real() * b.imag() + a.imag() * b.real()};
   }
 
-  // Specialise this because std::complex does incompatible things
   template <typename D, typename E, bool N1, bool N2>
     requires(N1 != N2)
   std::complex<high_exponent_real<D, E, false>>
@@ -120,8 +120,7 @@ namespace numbers
             a.real() * b.imag() + a.imag() * b.real()};
   }
 
-  // template <complex C> C step(const C &z, const C &c) { return square(z) + c; }
-
+  // |c|^2
   template <complex C>
   auto norm(const C &c)
   {
@@ -173,6 +172,7 @@ namespace numbers
     static C eval(const C &c) { return mul(c, pow_impl<Order - 1, C>::eval(c)); }
   };
 
+  // c^Order
   template <int Order, complex C>
   C pow(const C &c)
   {
@@ -248,6 +248,7 @@ namespace numbers
     static const int value = N;
   };
 
+  // The binomial coefficient N! / (M! (N-M)!)
   template <int N, int M>
   constexpr int choose()
   {
@@ -262,13 +263,6 @@ namespace numbers
     return {normalize(c.real()), normalize(c.imag())};
   }
 
-  // No longer needed: only used for the terms of Taylor series.
-  template <typename T>
-  struct normalized<std::complex<T>>
-  {
-    using type = std::complex<typename normalized<T>::type>;
-  };
-
   template <real T, typename From>
   struct number_cast_t<std::complex<T>, From>
   {
@@ -278,12 +272,10 @@ namespace numbers
     }
   };
 
-  // !! Rename to complex_generator
-
-  // A complex number with the given precision
+  // A complex number with the given precision, see real_number
   template <int Digits, int MinExp, int MaxExp>
   using complex_number =
       std::complex<typename make_real<Digits, MinExp, MaxExp>::type>;
-} // namespace fractals
+} // namespace numbers
 
 static_assert(numbers::complex<std::complex<double>>);

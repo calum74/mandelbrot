@@ -1,3 +1,5 @@
+// Statistics about a calculation, which are passed to view_listener.
+
 #pragma once
 #include "numbers/radius.hpp"
 
@@ -7,19 +9,18 @@
 namespace fractals {
 // For reporting on what happened during rendering a view
 struct calculation_metrics {
-  bool last_action_was_a_scroll;
-
   // These metrics are always reported
   numbers::radius radius;
   double min_depth;
   double max_depth;
-  double p999, p9999;
+
+  // The position of a pixel that's deeper than 99.99% of the image
   int p9999_x, p9999_y;
+
   std::uint64_t points_calculated;
 
   // How many of `points_calculated` were copied from a symmetrical pixel
   std::uint64_t points_copied;
-  std::uint64_t non_black_points;
   double seconds_per_point;
 
   // The maximum depth found by this calculation, even if it was interrupted.
@@ -35,6 +36,7 @@ struct calculation_metrics {
   bool fully_evaluated; // True if the calculation evaluated every point
 
   // These metrics are reported only on successful completion
+  // See fractal_calculation::average_iterations() and average_skipped()
   double average_iterations;
   double average_skipped_iterations;
   double render_time_seconds;

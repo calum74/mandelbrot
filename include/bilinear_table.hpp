@@ -11,7 +11,8 @@
     e' = A.e + B.d
 
   The table contains steps of 2^i iterations, together with the largest e and d
-  for which they are accurate. See doc/references.md for where this comes from.
+  for which they are accurate. See doc/bilinear.md, which calls these epsilon and
+  delta.
 */
 
 #pragma once
@@ -94,7 +95,7 @@ public:
 
   // The relative error of each iteration. Other renderers use 2^-24, but this is
   // visibly wrong in chaotic areas. 2^-40 is almost as fast, and adds very few
-  // errors. Measured using many views, see doc/references.md.
+  // errors. Measured using many views, see doc/performance.md.
   static constexpr double default_tolerance = 0x1p-40;
 
   bilinear_table() = default;

@@ -1,57 +1,129 @@
-To view these fractals, please visit [Mandelbrot-Qt](https://https://github.com/calum74/mandelbrot-qt) for an application which renders these fractals. This repository contains the internal data structures which may be of interest.
+# Mandelbrot
 
-# Mandelbrot C++ template library
+A very fast C++ library for calculating the Mandelbrot set, as deep as a radius of
+10<sup>-10000</sup>.
 
-## Overview
+![A view of the Mandelbrot set, surrounded by spines](doc/myosis.jpg)
 
-This library contains a variety of data structures and algorithms implemented using C++ templates.
+*A view with a radius of 3e-61, calculated and coloured by this library.*
 
-Although C++ templates are harder to read, they give the additional flexibility needed to plug in new numerical types and allow for much better code reuse.
+This repository contains the library and its documentation. Other projects include
 
-Unfortunately, this documentation is very superficial!
+- [mandelbrot-web](https://www.calumgrant.net/mandelview) for the web ([source code](https://github.com/calum74/mandelbrot-web))
+- [mandelbrot-qt](https://github.com/calum74/mandelbrot-qt) for the desktop
+- [mandelbrot-bench](https://github.com/calum74/mandelbrot-bench) a benchmarks suite comparing different engines.
 
-To see this library in action, see [tutorial.cpp](test/tutorial.cpp). You can also implement your own fractals, see the sample [circle.cpp](test/circle.cpp).
+## Features
 
-## List of concepts
+- Mandelbrot sets $z \to z^n + c$, for powers from 2 to 7
+- Uses a bespoke orbit-tree algorithm that's over over 2x faster than bilinear approximation ([performance](doc/performance.md)) and about 2x faster than any other library on average ([mandelbrot-bench](https://github.com/calum74/mandelbrot-bench))
+- Smooth colours and shadows
+- Scrolling, zooming, rotating and animation, while images are calculated in the
+  background
+- Finds the center of symmetrical views, and similar views that are faster to calculate
+- You can [add your own fractals](doc/architecture.md#adding-a-fractal)
+- No dependencies apart from the C++ standard library
 
-| Concept | Header | Description |
-| ----- | -- | ----------- |
-| `Calculation` | orbit.hpp | A type providing Mandelbrot term calculations. | 
-| `Complex` | complex_number.hpp | Any complex number, for example `std::complex`. |
-| `IteratedOrbit` | orbit.hpp | An orbit supporting `++`. |
-| `RandomAccessOrbit` | orbit.hpp | An orbit supporting `[]`. |
+## How it works
 
-## List of types
+Each link explains the mathematics and the algorithm.
 
-| Type | Header | Description |
-| ----- | -- | ----------- |
-| `basic_orbit<>` | orbit.hpp | An `IteratedOrbit`, calculated using the standard formula, typically used for the high precision reference orbit. | 
-| `complex_number<int Bits, int MinExp, int MaxExp>` | complex_number.hpp | A `std::complex` number type with the required precision and exponent. Very high precisions and exponents are supported. |
-`fractal` | fractal.hpp | A fractal.
-`fractal_calculation` | fractal_calculation.hpp | The logic to calculate the points of a fractal.
-`high_exponent_double` | high_exponent_real.hpp | A `double` with a 32-bit exponent. Used for series terms which can get pretty large.
-`high_exponent_real<>` | high_exponent_real.hpp | A number that has fairly low precision, but supports very high exponents.
-`high_precision_real<int FractionalBits>` | high_precision_real.hpp | A real number to a given precision. Needed to calculate the reference orbit and to store view coordinates. Large numbers are multiplied using Karatsuba's algorithm, see limb_arithmetic.hpp.
-| `mandelbrot_calculation<int Power>` | mandelbrot_calculation.hpp | Implements common formulae and perturbation expressions for a Mandelbrot set of the given power. |
-| `perturbation_orbit<>` | orbit.hpp | An `IteratedOrbit` relative to a `stored_orbit<>`. Is able to reset the orbit which is why a `stored_orbit<>` is needed as the reference orbit. |
-`plane<>` | plane.hpp | The mapping between pixel coordinates and complex coordinates.
-`real_number<int Bits, int MinExp, int MaxExp>` | real_number.hpp | A numerical datatype that is able to represent the specified level of precision.
-| `stored_orbit<>` | orbit.hpp | A `RandomAccessOrbit`, stores all of the values from a `basic_orbit<>` in an array, typically using low precision numbers. |
-| `bilinear_table` | bilinear_table.hpp | Steps that skip many iterations of a `perturbation_orbit<>`, using bilinear approximation. |
-| `stored_bilinear_orbit<>` | orbit.hpp | A `stored_orbit<>` with a `bilinear_table`. This is what the Mandelbrot set uses. |
-| `taylor_series_orbit<>` | orbit.hpp | An `IteratedOrbit` that also calculates the Taylor series terms to any length. No longer needed, only used by `stored_taylor_series_orbit<>`. |
-| `stored_taylor_series_orbit<>` | orbit.hpp | A `RandomAccessOrbit` which stores the Taylor series terms in an array, and is able to skip forward to create a `perturbation_orbit<>`. No longer needed, only used by the Mandeldrop (which the applications no longer offer) and the tests. |
-`view_coords` | view_coords.hpp | The size and position of a view.
-`view_parameters` | view_parameters.hpp | All parameters required to specify a view.
+- [Perturbation](doc/theory.md#perturbation) calculates one *reference orbit* using
+  high precision, and everything else relative to it using a fast `double`.
+  [Rebasing](doc/theory.md#rebasing) lets one reference orbit serve the entire image.
+- [Bilinear approximation](doc/bilinear.md) skips thousands of iterations in one step.
+- The [orbit tree](doc/orbit_tree.md) shares iterations between neighbouring pixels. It
+  approximates a tile of the image by a series, and splits the tile when that becomes
+  inaccurate.
+- [Interior detection](doc/orbit_tree.md#points-inside-the-set) proves that points are
+  in the set, without waiting for the maximum number of iterations.
 
-## List of functions
+## Building
 
-| Function | Header | Description |
-| -----| -- | ----------- |
-| `choose<int N, int M>()` | complex_number.hpp | Statically calculates ${N\choose M}$. |
-| `escaped()` | complex_number.hpp | Tests for escape. |
-`make_fractal<...>()` | make_fractal.hpp | Creates a `fractal`. 
-`number_cast<T>()` | number_cast.hpp | Converts a number from one type to another.
-| `pow<int N>()` | complex_number.hpp | Raises a complex number to a fixed integer power in $lg N$ multiplications. |
-`top_percentile()` | percentile.hpp | Returns an element from an unsorted array at the given percentile in $O(n)$ time.
+You need CMake 3.21 and a compiler that supports C++23.
 
+```
+git clone https://github.com/calum74/mandelbrot.git
+cd mandelbrot
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --parallel 4
+```
+
+Always use a Release build, because it's slow without optimization.
+
+## Using the library
+
+Add this repository to your project, for example as a submodule. Then in your
+`CMakeLists.txt`:
+
+```cmake
+set(CMAKE_CXX_STANDARD 23)
+add_subdirectory(mandelbrot/src)
+target_link_libraries(your_application mandelbrot)
+```
+
+This program draws the Mandelbrot set using text:
+
+```cpp
+#include "fractal_calculation.hpp"
+#include "mandelbrot.hpp"
+
+#include <atomic>
+#include <iostream>
+
+int main() {
+  constexpr int width = 78, height = 24;
+  auto factory = mandelbrot_fractal.create();
+  auto coords = factory->initial_coords(); // Position, radius and iterations
+  coords.r = 1.25;
+  coords.pixel_aspect = 2;                 // Characters are taller than they are wide
+
+  std::atomic<bool> stop = false; // Set this from another thread to cancel
+  auto calculation = factory->create(coords, width, height, stop);
+
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      double depth = calculation->calculate(x, y); // 0 if it's in the set
+      std::cout << (depth == 0 ? '#' : depth > 8 ? '+' : depth > 4 ? '.' : ' ');
+    }
+    std::cout << '\n';
+  }
+}
+```
+
+For a real application, use `AnimatedRenderer` from
+[animated_renderer.hpp](include/animated_renderer.hpp). It calculates images in the
+background, and looks after navigation, animation and colours. For using orbits and
+high precision numbers directly, see [tutorial.cpp](test/tutorial.cpp).
+
+## Documentation
+
+- [Documentation](doc/README.md): start here to understand the algorithms
+- [Architecture](doc/architecture.md): the main files and classes, and threads
+- [Performance](doc/performance.md): measurements
+- [References](doc/references.md): where the algorithms come from
+
+## Contributing
+
+Contributions are welcome, including ones that were written with AI. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Credits
+
+Originally written by Calum Grant, and greatly improved with the help of Claude (Anthropic), which implemented and
+extended many of the algorithms, found SIMD optimisations, wrote the mathematical proofs and generated measurements in the documentation.
+
+Orbit splitting was invented by Calum Grant but the idea had already been found by Hastings Greer. Claude made it practical by recognising that 16 series terms were needed and how to incorporate bilinear approximation to make it faster.
+
+The library builds on the work of many others, in particular K. I. Martin
+(perturbation), Zhuoran (rebasing), Claude Heiland-Allen (bilinear approximation) and
+Hastings Greer (rebasing series). See [References](doc/references.md).
+
+Qt application written by Calum Grant, iOS and web application generated by Claude.
+
+Basically since fractals aren't actually my job, I swallowed my pride and let Claude polish my unfinished work. I think it did a good job.
+
+## License
+
+[MIT](LICENSE)

@@ -1,4 +1,5 @@
-#include "bla.hpp"
+// Tests the basics: single iterations, orbits, progress and formatting.
+
 #include "calculation_progress.hpp"
 #include "numbers/complex_number.hpp"
 #include "make_fractal.hpp"
@@ -7,7 +8,6 @@
 #include "mandelbrot.hpp"
 #include "orbit.hpp"
 #include "orbit_manager.hpp"
-#include "orbit_tree.hpp"
 #include "rendering_sequence.hpp"
 #include "view_parameters.hpp"
 
@@ -38,127 +38,64 @@ void compare_orbits(Orbit1 o1, Orbit2 o2, int n) {
   compare_remaining_orbits(o1, o2, n);
 }
 
-template <typename Tree>
-void dump_tree(std::shared_ptr<Tree> tree, std::complex<double> radius,
-               int depth, int max_depth) {
-  // using calculation = typename Tree::calculation;
-  // Validate the tree here
-  // Validate the orbit & compare it
-
-  // We're testing that the branch is identical to a test orbit
-  using orbit =
-      mandelbrot::perturbation_orbit<std::complex<double>, std::complex<double>,
-                                     typename Tree::reference_orbit_type>;
-
-  orbit o(tree->reference_orbit, tree->delta_from_reference);
-
-  for (int i = 0; i < tree->base_iteration; ++i)
-    ++o;
-
-  for (int i = 0; i < tree->size(); ++i) {
-    auto &e = tree->entries[i];
-    assert_equal(e.epsilon_from_reference, o.epsilon);
-    ++o;
-  }
-
-  if (depth < max_depth) {
-    std::cout << std::string(depth, ' ') << tree->size() << std::endl;
-    std::atomic<bool> stop;
-    dump_tree(
-        std::make_shared<Tree>(tree, mandelbrot::topleft(radius), 500, stop),
-        radius * 0.5, depth + 1, max_depth);
-    dump_tree(
-        std::make_shared<Tree>(tree, mandelbrot::topright(radius), 500, stop),
-        radius * 0.5, depth + 1, max_depth);
-    dump_tree(
-        std::make_shared<Tree>(tree, mandelbrot::bottomleft(radius), 500, stop),
-        radius * 0.5, depth + 1, max_depth);
-    dump_tree(std::make_shared<Tree>(tree, mandelbrot::bottomright(radius), 500,
-                                     stop),
-              radius * 0.5, depth + 1, max_depth);
-  }
-}
-
-void test_sequence(int w, int h) {
+// Checks that every pixel is visited exactly once, and that the stride only ever
+// decreases.
+void test_sequence(int w, int h, int stride) {
   std::vector<bool> visited(w * h);
-  for (int i = 0; i < w * h; ++i) {
-    multi_resolution_sequence p(w, h, i);
-    visited.at(p.x + p.y * w) = true;
+  fractals::rendering_sequence sequence(w, h, stride);
+  int x, y, s, previous = stride, count = 0;
+  for (bool changed; sequence.next(x, y, s, changed); ++count) {
+    assert(!visited.at(x + y * w));
+    visited[x + y * w] = true;
+    assert(changed ? s < previous : s == previous);
+    previous = s;
   }
-  for (bool b : visited) {
-    if (!b) {
-      for (int i = 0; i < w * h; ++i) {
-        multi_resolution_sequence p(w, h, i);
-        std::cout << i << " (" << p.x << "," << p.y << ")\n";
-      }
-    }
-    assert(b);
-  }
+  assert(count == w * h);
+  assert(![&] {
+    bool changed;
+    return sequence.next(x, y, s, changed);
+  }());
 }
 
-// Compares the terms of the Taylor series with the coefficients of
-// (z + epsilon)^N - z^N + delta, where epsilon is a polynomial in delta.
-template <int N> void test_delta_terms() {
+// Compares the derivative of each step with a numerical derivative
+template <int N> void test_derivative() {
+  using Calc = mandelbrot_calculation<N>;
   using C = std::complex<double>;
-  constexpr int terms = 4;
-  using Terms = std::array<C, terms>;
+  const C z{0.3, -0.7}, c{0.1, 0.2}, dz_dc{1.5, 0.5};
+  constexpr double h = 1e-6;
+  const C expected =
+      (Calc::step(z + h * dz_dc, c + h) - Calc::step(z - h * dz_dc, c - h)) /
+      (2 * h);
+  assert(std::abs(Calc::derivative(z, dz_dc) - expected) < 1e-8 * std::abs(expected));
+}
 
-  const C z{0.3, -0.7};
-  const Terms previous{C{1.5, 0.5}, C{-0.75, 2}, C{0.25, -1.25}, C{3, 1}};
+// Compares a perturbed step with the difference between two steps
+template <int N> void test_epsilon() {
+  using Calc = mandelbrot_calculation<N>;
+  using C = std::complex<double>;
+  const C z{0.3, -0.7}, c{0.1, 0.2}, epsilon{0.02, 0.01}, delta{-0.01, 0.03};
+  const C expected = Calc::step(z + epsilon, c + delta) - Calc::step(z, c);
+  assert(std::abs(Calc::step_epsilon(z, epsilon, delta) - expected) < 1e-15);
+}
 
-  Terms expected{C{1}};
-  Terms power = previous; // epsilon^k
-  double binomial = 1;    // choose(N,k)
-  for (int k = 1; k <= N; ++k) {
-    binomial = binomial * (N - k + 1) / k;
-    for (int i = 0; i < terms; ++i)
-      expected[i] += binomial * std::pow(z, N - k) * power[i];
-
-    // Element i is the coefficient of delta^(i+1)
-    Terms next{};
-    for (int i = 0; i < terms; ++i)
-      for (int j = 0; i + j + 1 < terms; ++j)
-        next[i + j + 1] += power[i] * previous[j];
-    power = next;
-  }
-
-  auto actual = mandelbrot_calculation<N>::delta_terms(z, previous);
-  for (int i = 0; i < terms; ++i)
-    assert(std::abs(actual[i] - expected[i]) < 1e-9 * std::abs(expected[i]));
+template <int... N> void test_calculations(std::integer_sequence<int, N...>) {
+  (test_derivative<N + 2>(), ...);
+  (test_epsilon<N + 2>(), ...);
 }
 
 int main() {
-  test_delta_terms<2>();
-  test_delta_terms<3>();
-  test_delta_terms<4>();
-  test_delta_terms<5>();
-  test_delta_terms<6>();
-  test_delta_terms<7>();
+  test_calculations(std::make_integer_sequence<int, 6>()); // Powers 2-7
 
-  {
-    // Basic rendering sequence
-    test_sequence(3, 4);
-    test_sequence(4, 4);
-    for (int w = 0; w < 9; ++w)
-      for (int h = 0; h < 9; ++h)
-        test_sequence(w, h);
-  }
+  for (int w = 1; w < 9; ++w)
+    for (int h = 1; h < 9; ++h)
+      for (int stride : {1, 2, 4, 16})
+        test_sequence(w, h, stride);
 
   using MB2 = mandelbrot_calculation<2>;
   using C = std::complex<double>;
 
   auto o1 = make_basic_orbit<MB2>(C{0.25, 0.5});
   compare_orbits(o1, o1, 100);
-
-  {
-    fractals::rendering_sequence seq1(5, 10, 16);
-    int count = 0;
-    int x, y, s;
-    bool c;
-    while (seq1.next(x, y, s, c))
-      ++count;
-    assert(count == 50);
-  }
 
   {
     fractals::view_coords c1, c2;
@@ -191,46 +128,6 @@ int main() {
     assert(p1.shader.colour_scheme == p2.shader.colour_scheme);
   }
 
-  // Test Mandelbrot deltas
-
-  {
-    using Calc = mandelbrot::mandelbrot_calculation<2>;
-    std::complex<double> c = {-0.53235, -0.60034}, A = 0, B = 0, C = 0, D = 0,
-                         z = 0;
-
-    c = {-0.2238286049999855391525793, -1.1167864957492792902234038};
-    constexpr int N = 10;
-    std::array<std::complex<double>, N> V, V2, zero;
-
-    for (int i = 0; i < 500 && !escaped(z); i++) {
-      auto A2 = Calc::A(z, A);
-      auto B2 = Calc::B(z, A, B);
-      auto C2 = Calc::C(z, A, B, C);
-      auto D2 = Calc::D(z, A, B, C, D);
-      A = A2;
-      B = B2;
-      C = C2;
-      D = D2;
-      V = Calc::delta_terms(z, V);
-      z = Calc::step(z, c);
-
-      /*
-      std::cout << z << "   " << A << B << C << "   ";
-      for (int j = 0; j < N; ++j)
-        std::cout << V[j];
-      std::cout << std::endl;
-      */
-
-      auto approx_eq = [](std::complex<double> a, std::complex<double> b) {
-        return norm(a) == 0 && norm(b) == 0 || norm(a / b - 1.0) < 0.0001;
-      };
-      assert(approx_eq(A, V[0]));
-      assert(approx_eq(B, V[1]));
-      assert(approx_eq(C, V[2]));
-      assert(approx_eq(D, V[3]));
-    }
-  }
-
   {
     mandelbrot::basic_orbit<std::complex<double>,
                             mandelbrot::mandelbrot_calculation<2>>
@@ -248,7 +145,7 @@ int main() {
   {
     using R1 = numbers::high_exponent_real<double, int>;
     using R2 = double;
-    using R3 = numbers::high_precision_real<3>;
+    using R3 = numbers::high_precision_real<128>;
 
     mandelbrot::basic_orbit<std::complex<R1>,
                             mandelbrot::mandelbrot_calculation<2>>
@@ -280,25 +177,12 @@ int main() {
     auto stored_orbit = mandelbrot::make_stored_orbit<std::complex<R1>>(
         reference_orbit, 100, stop);
 
-    mandelbrot::stored_taylor_series_orbit<
-        std::complex<R1>, std::complex<R1>, std::complex<R1>,
-        mandelbrot::basic_orbit<std::complex<R1>,
-                                mandelbrot::mandelbrot_calculation<2>>,
-        3, 20, 100>
-        taylor_series{reference_orbit, 100, stop};
-
-    auto relative =
-        taylor_series.make_relative_orbit({0.01, 0.01}, 100, iterations, true);
-    iterations = relative.iteration();
-
-    // Probably this will change
-    // assert(iterations == 3);
-
-    // Iterate the relative orbit as before, using perturbation.
-    while (!mandelbrot::escaped(*relative) && iterations < 100) {
-      ++iterations;
+    // Add a small distance to the reference orbit
+    auto relative = mandelbrot::make_perturbation_orbit<std::complex<R1>>(
+        stored_orbit, std::complex<R1>{0.01, 0.01});
+    for (iterations = 0; !mandelbrot::escaped(*relative) && iterations < 100;
+         ++iterations)
       ++relative;
-    }
 
     assert(iterations == 5);
   }
@@ -351,46 +235,6 @@ int main() {
         mandelbrot::make_basic_orbit<mandelbrot::mandelbrot_calculation<2>>(
             std::complex{0.6, 0.6}),
         100);
-  }
-
-  // Orbit-trees
-  {
-    using ref_type =
-        mandelbrot::basic_orbit<std::complex<high_precision_real<10>>,
-                                mandelbrot::mandelbrot_calculation<2>>;
-    using stored_type = stored_orbit<std::complex<double>, ref_type>;
-    using tree_type =
-        mandelbrot::orbit_branch<std::complex<double>, std::complex<double>,
-                                 std::complex<double>, stored_type>;
-    std::stringstream re("-0.7006421481138145");
-    std::stringstream im("-0.3604780481609880");
-    high_precision_real<10> r, i;
-    re >> r;
-    im >> i;
-    auto ra = 6.42e-13;
-    ref_type r0({r, i});
-    std::atomic<bool> stop;
-    int iterations = 10000;
-    stored_type stored(r0, iterations, stop);
-
-    std::cout << stored.size() << " iterations in the reference orbit\n";
-
-    std::complex<double> radius = {ra, ra};
-    auto root = std::make_shared<tree_type>(stored, radius, iterations, stop);
-    std::cout << root->size() << " iterations in the root branch\n";
-
-    dump_tree(root, radius, 0, 4);
-  }
-
-  {
-    // BLA
-    using O1 = basic_orbit<std::complex<double>, mandelbrot_calculation<2>>;
-    using O2 = stored_orbit<std::complex<double>, O1>;
-    using O3 = linear_orbit<std::complex<double>, O2>;
-    std::atomic<bool> stop;
-    O2 o2(std::complex<double>{0.1, 0.1}, 500, stop);
-    O3 o3(o2);
-    o3.get({0.01, 0.01}, 500);
   }
 
   // Progress and ETA

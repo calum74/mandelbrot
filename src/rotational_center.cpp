@@ -63,7 +63,7 @@ delta_type to_delta(const orbit_type &z) { return {z.real(), z.imag()}; }
 template <int N>
 delta_type step_derivative(const delta_type &z, const delta_type &dz) {
   return normalize(
-      mandelbrot::mandelbrot_calculation<N>::A(z, dz));
+      mandelbrot::mandelbrot_calculation<N>::derivative(z, dz));
 }
 
 /*

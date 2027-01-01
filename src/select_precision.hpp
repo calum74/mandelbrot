@@ -1,3 +1,5 @@
+// Runs an algorithm using a number that's precise enough for a view.
+
 #pragma once
 #include "view_coords.hpp"
 

@@ -1,3 +1,5 @@
+// The position of a view in the fractal.
+
 #pragma once
 #include "numbers/real_number.hpp"
 #include "numbers/radius.hpp"
@@ -7,7 +9,7 @@ struct view_parameters;
 
 struct mapped_point {
   // The coordinates of a point (x,y) within a viewport, together with
-  // the log of the distance log(r1/r2).
+  // the radius of this view divided by the radius of the other one.
   double x, y;
   numbers::radius distance;
 };
@@ -19,7 +21,11 @@ class view_coords {
   // the 96 bits needed by numbers::valid_precision().
   static constexpr int precision = 33344;
   using value_type = numbers::real_number<precision, 0, 0>; // No exponent
+
+  // The center of the view, and the distance from there to its nearest edges
   value_type x, y, r;
+
+  // Points that haven't escaped by now are considered to be in the set
   int max_iterations;
 
   // The height of a pixel divided by its width. This is a property of the display
@@ -42,7 +48,8 @@ class view_coords {
               int max_iterations);
   view_coords(const view_parameters &);
 
-  void write(view_parameters&) const;
+  // Sets the position and maximum iterations of `params`, but not its colours
+  void write(view_parameters &params) const;
 
   // The radius of the deepest view that can be displayed, 1e-10000
   static const value_type &min_radius();
@@ -65,6 +72,7 @@ class view_coords {
   // The zoom is centered around the point (cx,cy).
   view_coords zoom(double ratio, int w, int h, double cx, double cy) const;
 
+  // The same, where (CX,CY) is the point in the fractal at (cx,cy)
   view_coords zoom(double ratio, int w, int h, double cx, double cy,
                    const value_type &CX, const value_type &CY) const;
 
@@ -78,23 +86,27 @@ class view_coords {
 
   // The width of a pixel
   double point_size(int w, int h) const;
-  value_type point_size_full(int w, int h) const;
+  value_type point_size_full(int w, int h) const; // Never underflows
   // The top left corner, before any rotation
   value_type top(int w, int h) const;
   value_type left(int w, int h) const;
 
+  // Gets the point in the fractal at the pixel (cx,cy)
   std::pair<value_type, value_type> map_point(int w, int h, double cx,
                                               double cy) const;
 
+  // Gets the pixel at the center of `p`, which can be outside of the display
   mapped_point map_point(int w, int h, const view_coords &p) const;
 
   // Whether the position, size and rotation are the same
   bool same_view(const view_coords &) const;
 
-  // Gets the desired precision
+  // How many decimal places are needed to write the position, which is `dps` more
+  // than the number of zeros in r
   int get_precision(int dps = 4) const;
 };
 
+// The format is (x,y,r,max_iterations). Reading this doesn't check for errors.
 std::ostream &operator<<(std::ostream &os, const view_coords &coords);
 std::istream &operator>>(std::istream &is, view_coords &coords);
 

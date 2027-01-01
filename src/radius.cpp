@@ -1,3 +1,5 @@
+// Implements radius, which is stored as a logarithm.
+
 #include "numbers/radius.hpp"
 
 #include <numbers>

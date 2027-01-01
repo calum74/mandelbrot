@@ -1,3 +1,5 @@
+// Finds which parts of a view are symmetrical. See doc/symmetry.md.
+
 #include "pixel_symmetry.hpp"
 #include "fractal_calculation.hpp"
 

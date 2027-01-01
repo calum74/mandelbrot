@@ -1,3 +1,6 @@
+// Implements view. There is one thread for calculations, which starts others, and
+// another for animations.
+
 #include "view.hpp"
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
@@ -45,7 +48,7 @@ struct fractals::view::my_calculation_pixmap
     ++view.points_completed;
   }
 
-  void layer_complete2(int stride) override {
+  void image_updated(int stride) override {
     view.complete_layer(min_depth, max_depth, points_calculated, stride);
   }
 
@@ -64,7 +67,7 @@ struct fractals::view::my_calculation_pixmap
         next_update.compare_exchange_strong(
             next, std::numeric_limits<clock::rep>::max())) {
       // Any stride except 1 means that this is incomplete
-      layer_complete2(2);
+      image_updated(2);
       next_update = (clock::now() + update_interval).time_since_epoch().count();
     }
   }
@@ -109,6 +112,8 @@ void fractals::view::start_calculating() {
 
     metrics.fully_evaluated = calculation_completed;
     metrics.points_copied = pm.points_copied;
+    metrics.average_iterations = calculation->average_iterations();
+    metrics.average_skipped_iterations = calculation->average_skipped();
 
     std::chrono::duration<double> duration =
         std::chrono::system_clock::now() - start_time;
@@ -356,9 +361,7 @@ void fractals::view::set_size(int w, int h, double pixel_aspect) {
 
   calculation_coords.pixel_aspect = pixel_aspect;
 
-  // TODO: Recalculate aspect ratio and coords
-
-  // TODO: Remap the viewport smoothly
+  // The old pixels aren't kept, so the new image starts off blank
   values = view_pixmap(w, h, missing_value);
   previous_calculation_values = view_pixmap(w, h, missing_value);
   current_calculation_values = view_pixmap(w, h, missing_value);
@@ -405,6 +408,12 @@ void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
   calculation_coords = vc;
   calculation_coords.limit_radius();
   calculation_coords.pixel_aspect = pixel_aspect;
+  {
+    // These described the previous view
+    std::unique_lock<std::mutex> lock(mutex);
+    calculation_completed = false;
+    metrics.fully_evaluated = false;
+  }
   previous_values_are_fully_evaluated = false;
   displayed_values_are_fully_evaluated = false;
   invalidate_values(current_calculation_values);
@@ -647,31 +656,10 @@ void fractals::view::scroll(int dx, int dy) {
 }
 
 void fractals::view::freeze_current_view() {
-  // Stop everything and copy whatever we have into the current calculation
+  // An animation ends at its target, which is what current_calculation_values
+  // and calculation_coords already describe
   stop_calculating();
   stop_animating();
-
-  if (animating) {
-    current_calculation_values = values;
-    // TODO: Also remap the current coords.
-  }
-}
-
-bool fractals::view::get_auto_zoom(int &, int &) {
-  // TODO
-  return false;
-}
-
-void fractals::view::update_iterations(const calculation_metrics &) {
-  // TODO
-}
-
-void fractals::view::decrease_iterations() {
-  // TODO
-}
-
-void fractals::view::increase_iterations() {
-  // TODO
 }
 
 void fractals::view::stop_current_animation_and_set_as_current() {
@@ -679,8 +667,7 @@ void fractals::view::stop_current_animation_and_set_as_current() {
   stop_animating();
   end_gesture();
 
-  // TODO: Update coords and copy.
-
+  // Zoom back out to what is being displayed
   calculation_coords =
       calculation_coords.zoom((1.0 / current_step_ratio) * rendered_zoom_ratio,
                               width(), height(), zoom_x, zoom_y);
@@ -754,18 +741,13 @@ void fractals::measure_depths(const view_pixmap &values,
 
   metrics.displayed_min_depth = min_depth;
   metrics.displayed_max_depth = max_depth;
-  metrics.non_black_points = coloured_pixels.size();
 
   if (coloured_pixels.size() > 100) {
-    // ?? Why are we doing this? Can't we just take the top pixel and be done
-    // with it?
+    // view_animation::navigate_randomly() zooms in here. This isn't the deepest
+    // pixel, so that the destination doesn't depend on a single extreme value.
     auto cmp = [&](int a, int b) { return values[a].value < values[b].value; };
-    auto p999 = *top_percentile(coloured_pixels.begin(), coloured_pixels.end(),
-                                0.999, cmp);
     auto p9999 = *top_percentile(coloured_pixels.begin(), coloured_pixels.end(),
                                  0.9999, cmp);
-    metrics.p999 = values[p999].value;
-    metrics.p9999 = values[p9999].value;
     metrics.p9999_x = p9999 % values.width();
     metrics.p9999_y = p9999 / values.width();
   }

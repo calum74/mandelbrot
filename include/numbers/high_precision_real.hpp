@@ -1,5 +1,6 @@
 /*
-  Naive implementation of high-precision arithmetic in C++.
+  High-precision fixed-point numbers, for positions in the fractal and for
+  reference orbits.
 
   Multiplication is quadratic for small numbers, and uses Karatsuba's algorithm
   for large numbers, see limb_arithmetic.hpp. The other algorithms are not
@@ -359,35 +360,19 @@ namespace numbers
   template <int N>
   bool operator>=(const high_precision_real<N> &a, int b)
   {
-    // TODO: Doesn't handle negative cases properly
-    if (a.negative())
-      return false;
-    return a[0] >= b;
+    return a >= high_precision_real<N>{b};
   }
 
   template <int N>
   bool operator<(const high_precision_real<N> &a, int b)
   {
-    // TODO: Doesn't handle negative cases properly
-    if (a.negative)
-      return false;
-    return a.fraction[0] < b;
+    return a < high_precision_real<N>{b};
   }
 
   template <int N>
   bool operator<=(const high_precision_real<N> &a, int b)
   {
-    // TODO: Doesn't handle negative cases properly
-    if (a.negative())
-      return true;
-    if (a[0] < b)
-      return true;
-    if (a[0] > b)
-      return false;
-    for (int i = 1; i < a.size(); i++)
-      if (a[i])
-        return false;
-    return true;
+    return !(high_precision_real<N>{b} < a);
   }
 
   template <int N>
@@ -418,9 +403,7 @@ namespace numbers
     return c;
   }
 
-  // Calculates 1/d.
-  //
-  // No longer needed: only used by the Mandeldrop and the tests.
+  // Calculates 1/d. d must not be 0.
   template <int N>
   high_precision_real<N> inverse(const high_precision_real<N> &d)
   {
@@ -679,55 +662,26 @@ namespace numbers
     if (n.negative())
       os << '-';
 
-    if (os.flags() & std::ios_base::hex)
+    os << std::to_string(n[0]) << '.';
+
+    int digits = (n.size() - 1) * high_precision_real<N>::part_bits *
+                 0.301; // 0.301 = std::log(2) / std::log(10);
+
+    if (digits > os.precision())
+      digits = static_cast<int>(os.precision());
+
+    // Each step gets the next 18 digits, which fit into a part
+    constexpr int step = 18;
+    for (int i = 0; i < digits; i += step)
     {
-      os << "0x";
-      // TODO: Hex mode
-    }
-
-    os << n[0] << '.';
-
-    if (os.flags() & std::ios_base::hex)
-    {
-      // TODO: Hex output
-      os << "<todo>";
-    }
-    else
-    {
-      int digits = (n.size() - 1) * high_precision_real<N>::part_bits *
-                   0.301; // 0.301 = std::log(2) / std::log(10);
-
-      if (digits > os.precision())
-        digits = static_cast<int>(os.precision());
-
-      // Each step gets the next 18 digits, which fit into a part
-      constexpr int step = 18;
-      for (int i = 0; i < digits; i += step)
-      {
-        n[0] = 0;
-        detail::raw_mul_small(n, 1000000000000000000ull);
-        auto text = std::to_string(n[0]);
-        text.insert(0, step - text.size(), '0');
-        os.write(text.data(), std::min(step, digits - i));
-      }
+      n[0] = 0;
+      detail::raw_mul_small(n, 1000000000000000000ull);
+      auto text = std::to_string(n[0]);
+      text.insert(0, step - text.size(), '0');
+      os.write(text.data(), std::min(step, digits - i));
     }
 
     return os;
-  }
-
-  // No longer needed: only used by the tests.
-  template <int N>
-  void make_tenth(high_precision_real<N> &tenth)
-  {
-    tenth.negative() = false;
-    tenth[0] = 0;
-    tenth[1] = 0x1999999999999999ull;
-    for (int i = 2; i < tenth.size() - 1; ++i)
-    {
-      tenth[i] = 0x9999999999999999ull;
-    }
-    if (tenth.size() > 2)
-      tenth[tenth.size() - 1] = 0x999999999999999aull;
   }
 
   // The time is proportional to the number of digits multiplied by the number of
@@ -855,21 +809,6 @@ namespace numbers
     return n[n.size() - 2] & 0xffffffff00000000ull;
   }
 
-  // No longer needed: only used by the Mandeldrop, which isn't offered by the
-  // applications.
-  template <int N>
-  bool valid_precision_for_inverse(const high_precision_real<N> &n)
-  {
-    for (int i = 0; i < n.size() - 2; ++i)
-    {
-      if (n[i])
-        return true;
-    }
-    // Ensure we have at least 64+48 = 112 bits
-    // We must have something in the top 48-bits
-    return n[n.size() - 2] & 0xffffffffff000000ull;
-  }
-
   template <int N, int M>
   struct number_cast_t<
       high_precision_real<N>, high_precision_real<M>>
@@ -927,42 +866,6 @@ namespace numbers
     {
       return {x.to_double(), 0};
     }
-  }
-
-  template <int N>
-  std::uint64_t *begin(high_precision_real<N> &x)
-  {
-    return x.begin();
-  }
-
-  template <int N>
-  const std::uint64_t *begin(const high_precision_real<N> &x)
-  {
-    return x.begin();
-  }
-
-  template <int N>
-  std::uint64_t *end(high_precision_real<N> &x)
-  {
-    return x.end();
-  }
-
-  template <int N>
-  const std::uint64_t *end(const high_precision_real<N> &x)
-  {
-    return x.end();
-  }
-
-  template <int N>
-  std::size_t size(const high_precision_real<N> &x)
-  {
-    return x.size();
-  }
-
-  template <int N>
-  std::size_t int_size(const high_precision_real<N> &x)
-  {
-    return 1;
   }
 
   template <int N>

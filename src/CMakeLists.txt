@@ -1,5 +1,3 @@
-include_directories(../include)
-
 if(MSVC)
     add_compile_options(/bigobj)
 endif()
@@ -9,10 +7,8 @@ add_library(mandelbrot
     calculation_pixmap.cpp
     calculation_progress.cpp
     displayed_orbit.cpp
-    experiment.cpp 
     gradient_stack.cpp
     mandelbrot.cpp
-    mandeldrop.cpp
     pixel_batch.cpp
     pixel_symmetry.cpp
     radius.cpp
@@ -31,3 +27,5 @@ add_library(mandelbrot
     view_coords.cpp
     view_parameters.cpp
     view_pixmap.cpp)
+
+target_include_directories(mandelbrot PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)

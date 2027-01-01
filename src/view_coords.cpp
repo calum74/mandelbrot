@@ -1,3 +1,5 @@
+// Implements view_coords.
+
 #include "view_coords.hpp"
 #include "view_parameters.hpp"
 #include "numbers/high_precision_real.hpp"
@@ -169,7 +171,6 @@ std::ostream &fractals::operator<<(std::ostream &os,
 }
 
 std::istream &fractals::operator>>(std::istream &is, view_coords &coords) {
-  // !! This has no error detection and recovery whatsoever
   char ch1, ch2, ch3, ch4, ch5;
   return is >> ch1 >> coords.x >> ch2 >> coords.y >> ch3 >> coords.r >> ch4 >>
          coords.max_iterations >> ch5;

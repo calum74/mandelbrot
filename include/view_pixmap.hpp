@@ -1,3 +1,6 @@
+// The values of the pixels in a view, and functions to reuse them when the view
+// moves.
+
 #pragma once
 #include "pixmap.hpp"
 
@@ -34,16 +37,18 @@ interpolate(const error_value<double> &p00, const error_value<double> &p10,
           float(mix(p00.dy, p10.dy, p01.dy, p11.dy))};
 }
 
-// Perform a pixel-by-pixel remapping, interpolate values and don't increase the
-// error values
+// Sets each pixel (i,j) in `dest` by interpolating `src` at (r*i+dx, r*j+dy).
+// Pixels from outside `src` are missing. Zooming increases the errors, so that these
+// pixels are calculated again, but scrolling by a whole number of pixels doesn't.
 void map_values(const view_pixmap &src, view_pixmap &dest, double dx, double dy,
                 double r);
 
-// Perform a pixel-by-pixel remapping, interpolate values and don't increase the
-// error values
+// The same as map_values(), but never increases the errors. This is for images that
+// are only displayed.
 void interpolate_values(const view_pixmap &src, view_pixmap &dest, double dx,
                         double dy, double r);
 
+// Marks every pixel as inaccurate, so that it's calculated again
 void invalidate_values(view_pixmap &pm);
 
 // Maps a pixel (x,y) to (a*x + b*y + dx, c*x + d*y + dy)
@@ -57,7 +62,7 @@ struct pixel_transform {
   pixel_transform after(const pixel_transform &first) const;
 
   // From the new to the old position of each pixel, when a view is zoomed and
-  // rotated around (x,y), see view_coords::transform()
+  // rotated around (x,y), see view_coords::zoom_and_rotate()
   static pixel_transform zoom_and_rotate(double ratio, double angle, double x,
                                          double y, double pixel_aspect);
 };

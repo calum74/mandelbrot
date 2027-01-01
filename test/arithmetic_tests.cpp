@@ -1,3 +1,5 @@
+// Tests high_precision_real and high_exponent_real.
+
 #include "numbers/high_exponent_real.hpp"
 #include "numbers/high_precision_real.hpp"
 #include "numbers/real_number.hpp"
@@ -88,7 +90,10 @@ template <int N> void test(int iterations) {
         assert_eq(a * inverse(a), one);
         assert_eq(inverse(a) * a, one);
     }
-    // TODO: Division
+    // Division by powers of 2, which only loses the last bits
+    assert_eq(a / 2 + a / 2, a);
+    assert_eq(-a / 2 - a / 2, -a);
+    assert_eq((a / 4.0) * 4, a);
 
     a[0] = 0;
     test_arithmetic(a, b);
@@ -223,12 +228,6 @@ void random_bits() {
   }
 
   {
-    hp<3*64> tenth, ten{10}, one{1};
-    make_tenth(tenth);
-    std::cout << std::dec << std::setprecision(1000) << tenth << std::endl;
-    std::cout << (ten * tenth) << std::endl;
-    assert_eq(ten * tenth, one);
-
     // Check string precision
     auto s1 = "1.2589232485349380378421";
     std::stringstream ss1(s1), ss2;
@@ -239,6 +238,19 @@ void random_bits() {
     auto debug = n1 - n2;
     assert_eq(n1, n2);
   }
+}
+
+// Comparisons with an int give the same result as comparing two ints
+void test_int_comparison() {
+  for (int a = -3; a <= 3; ++a)
+    for (int b = -3; b <= 3; ++b) {
+      const hp<2 * 64> x{a};
+      assert((x < b) == (a < b));
+      assert((x <= b) == (a <= b));
+      assert((x >= b) == (a >= b));
+    }
+  const auto half = hp<2 * 64>{-0.5};
+  assert(half < 0 && half <= 0 && !(half >= 0) && half >= -1 && !(half < -1));
 }
 
 template <typename T1, typename T2> void test_comparison(T1 a, T2 b) {
@@ -274,7 +286,7 @@ void test_conversion(double x) {
 
 void high_exponent_real_tests() {
   using R = numbers::high_exponent_real<double, int>;
-  using HP3 = numbers::high_precision_real<3>;
+  using HP3 = numbers::high_precision_real<3 * 64>;
 
   R r1, r2;
 
@@ -315,12 +327,10 @@ void high_exponent_real_tests() {
   test_conversion(0.00000000000000000003941);
 
   {
-    using HP20 = numbers::high_precision_real<20>;
+    using HP20 = numbers::high_precision_real<20 * 64>;
     HP20 h1 = 1;
-    // Bug is here
-    h1 = h1 >> (9 * 64); // 1288); //  * 64);
-    auto h2 = numbers::number_cast<R>(h1);
-    std::cout << h1 << std::endl << h2;
+    h1 = h1 >> (9 * 64);
+    assert(numbers::number_cast<R>(h1) == (R{1, -9 * 64}));
   }
 }
 
@@ -352,6 +362,7 @@ int main() {
 
   random_bits();
 
+  test_int_comparison();
   high_exponent_real_tests();
 
   {

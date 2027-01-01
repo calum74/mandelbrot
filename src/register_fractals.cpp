@@ -1,3 +1,5 @@
+// Lists the fractals offered by applications. Add new fractals here.
+
 #include "circle.hpp"
 #include "mandelbrot.hpp"
 #include "registry.hpp"
@@ -11,8 +13,5 @@ void register_fractals(fractals::Registry &r) {
   r.add(mandelbrot7_fractal);
 
   // To add custom fractals, insert them into this list, for example:
-  // r.add(circle);
-  // r.add(mandeldrop_fractal);
-  // r.add(experimental_fractal);
-  // r.add(mandelbrot_imprecise);
+  // r.add(circle_fractal);
 }

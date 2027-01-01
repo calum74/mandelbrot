@@ -1,3 +1,5 @@
+// Implements gradient_stack.
+
 #include "gradient_stack.hpp"
 
 fractals::gradient_stack::result

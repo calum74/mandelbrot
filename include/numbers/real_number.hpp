@@ -1,22 +1,21 @@
+/*
+  Selects a type of number from its required precision and range.
+
+  Instead of saying "I want a double", we can say real_number<Digits, MinExp,
+  MaxExp>, where Digits is the number of bits of precision, and the exponents are
+  powers of 2. The result is the smallest suitable type out of float, double, long
+  double (if it's larger than a double on this platform), high_exponent_real, and
+  high_precision_real, which has no exponent so needs both to be 0.
+*/
+
 #pragma once
 #include <limits>
 #include "high_precision_real.hpp"
 #include "high_exponent_real.hpp"
 
-/*
-  Selects the datatype that is able to represent a given type requirement.
-
-  Defines real numbers based on desired characteristics.
-  Instead of saying "I want a double", we can say "I want a number with
-  precision X".
-
-  This is a template library that finds the most suitable representation of a
-  number, and can make use of any platform hardware which may exist on your
-  platform. E.g. long double is not available on ARM64.
-*/
-
 namespace numbers
 {
+  // Implements real_number
   template <int Digits, int MinExp, int MaxExp>
   struct make_real;
 
@@ -49,13 +48,10 @@ namespace numbers
     using type = long double;
   };
 
-  // No longer needed: only used by the Mandeldrop, which isn't offered by the
-  // applications.
-  inline bool valid_precision_for_inverse(double d) { return d >= 1e5 * std::numeric_limits<double>::epsilon(); }
-
+  // Whether a view with radius d can use this type, so that neighbouring pixels are
+  // different numbers. See also valid_precision() for high_precision_real.
   inline bool valid_precision(double d) { return d >= 1e7 * std::numeric_limits<double>::epsilon(); }
 
-  // No longer needed: only used by the Mandeldrop and the tests.
   inline double inverse(double d) { return 1 / d; }
 
   inline double normalize(double d) { return d; }
@@ -64,27 +60,11 @@ namespace numbers
   template <int Digits, int MinExp, int MaxExp>
   using real_number = typename make_real<Digits, MinExp, MaxExp>::type;
 
-  // The type to use for storing normalized values of T.
-  //
-  // No longer needed: only used for the terms of Taylor series, see
-  // `taylor_series_orbit`.
-  template <typename T>
-  struct normalized
-  {
-    using type = T;
-  };
-
   template <int Digits>
     requires(Digits > std::numeric_limits<long double>::digits)
   struct make_real<Digits, 0, 0>
   {
     using type = high_precision_real<Digits>;
-  };
-
-  template <typename Double, typename Exponent>
-  struct normalized<high_exponent_real<Double, Exponent, false>>
-  {
-    using type = high_exponent_real<Double, Exponent, true>;
   };
 
   template <int Digits, int MinExp, int MaxExp>

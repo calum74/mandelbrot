@@ -1,3 +1,6 @@
+// Creates a `fractal` from a list of implementations at different precisions.
+// Each image uses the first implementation that is precise enough.
+
 #pragma once
 #include "numbers/number_cast.hpp"
 #include "fractal_calculation.hpp"
@@ -6,6 +9,17 @@
 namespace fractals {
 namespace detail {
 
+/*
+  Tries each type in `Ts` in turn. The last one is used if none of them are valid.
+
+  Each type is a fractal_calculation, which also has the static functions
+  - valid_for(coords), whether it's precise enough
+  - initial_coords()
+  - power (a constant, optional), see fractal_calculation_factory::power()
+
+  There is only one object of each type, so that it can reuse the reference orbit
+  of the previous image.
+*/
 template <typename... Ts> class MultiPrecisionFactory;
 
 template <typename T, typename... Ts>
@@ -105,7 +119,8 @@ private:
 
 /*
   Creates a fractal which is really a sequence of different fractals which
-  can be run at different levels of precision.
+  can be run at different levels of precision. See MultiPrecisionFactory for what
+  they need. The fastest should be first.
 */
 template <typename... Ts>
 detail::MultiPrecisionFractal<Ts...> make_fractal(const char *name,
@@ -116,21 +131,6 @@ detail::MultiPrecisionFractal<Ts...> make_fractal(const char *name,
 template <typename... Ts>
 detail::MultiPrecisionFractal<Ts...> make_fractal(const char *name) {
   return {name, name};
-}
-
-template <template <int> class Fractal>
-detail::MultiPrecisionFractal<
-    typename Fractal<50>::type, typename Fractal<128>::type,
-    typename Fractal<256>::type, typename Fractal<640>::type,
-    typename Fractal<1024>::type, typename Fractal<1596>::type,
-    typename Fractal<2048>::type, typename Fractal<4096>::type>
-make_fractal(const char *name, const char * family) {
-  return {name, family};
-}
-
-template <template <int> class Fractal>
-auto make_fractal(const char *name) {
-  return make_fractal<Fractal>(name, name);
 }
 
 } // namespace fractals

@@ -1,3 +1,5 @@
+// Concepts and traits for describing types of numbers.
+
 #pragma once
 
 #include <limits>
@@ -7,13 +9,14 @@
 
 namespace numbers
 {
-    template<typename T> class number_traits;
+    // Specialize this for each type of number
+    template<typename T> struct number_traits;
 
     template<std::integral T> struct number_traits<T>
     {
         static constexpr bool is_number = true;
         static constexpr bool is_native = true;
-        static constexpr bool is_floating_point = true;
+        static constexpr bool is_floating_point = false;
         static constexpr bool is_real = true;
     };
 
@@ -36,11 +39,13 @@ namespace numbers
                     native_floating_point
                         use to_double
                     non_native_floating_point: has mantissa_exponent(x);
-                fixed_point: has begin(x), end(x), size(x), int_size(x) and value_type
+                fixed_point: has x.size(), x[i] and value_type
     */
 
     inline double log(double src);
     inline double to_double(double src) { return src; }
+
+    // Returns (m,e) where the number is m * 2^e
     inline std::pair<double,int> mantissa_exponent(double src) { return {src, 0}; }
 
     template<typename T>
@@ -70,9 +75,7 @@ namespace numbers
     concept fixed_point = real<T> and not floating_point<T> and requires(T t)
     {
         typename number_traits<T>::value_type;
-        begin(t);
-        end(t);
-        size(t);
-        int_size(t);
+        t.size();
+        t[0];
     };
 }

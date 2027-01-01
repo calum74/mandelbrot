@@ -1,5 +1,6 @@
 /*
-  Sample showing how to add new fractals.
+  Sample showing how to add new fractals. The tests also use it as a fractal that
+  isn't z -> z^n + c.
 */
 
 #include "make_fractal.hpp"
@@ -18,8 +19,11 @@ public:
     coords = {c, w, h};
   }
 
-  // Returns whether the given fractal
-  static bool valid_for(const view_coords &c) { return true; }
+  // Returns whether these types are precise enough for these coordinates.
+  // Otherwise, the next type in the list is tried.
+  static bool valid_for(const view_coords &c) {
+    return numbers::valid_precision(numbers::number_cast<Real>(c.r));
+  }
 
   static view_coords initial_coords() { return {0, 0, 1.5, 2}; }
 
@@ -32,4 +36,4 @@ public:
 
 const fractals::fractal &circle_fractal =
     fractals::make_fractal<Circle<double>,
-                           Circle<numbers::high_precision_real<6>>>("Circle");
+                           Circle<numbers::high_precision_real<1024>>>("Circle");

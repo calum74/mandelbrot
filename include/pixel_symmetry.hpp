@@ -1,3 +1,5 @@
+// Finds pixels that have the same value as each other, see doc/symmetry.md.
+
 #pragma once
 #include <atomic>
 #include <cstdint>

@@ -1,3 +1,5 @@
+// The radius of a view, which can be too small for a double.
+
 #pragma once
 #include "number_cast.hpp"
 #include <iostream>
@@ -5,12 +7,12 @@
 
 namespace numbers
 {
-    // Helper class for representing radii to a higher exponent.
-
+    // A positive number that is stored as its natural logarithm, so can have any
+    // size, but is only approximate.
     class radius
     {
     public:
-        radius();
+        radius(); // 1
         struct from_ln{};
 
         radius(double ln_r_value, from_ln);
@@ -32,12 +34,11 @@ namespace numbers
     bool operator==(radius a, radius b);
     bool operator!=(radius a, radius b);
 
-    // Outputs the radius in engineering format
+    // Outputs the radius in scientific format
     std::ostream & operator<<(std::ostream &os, radius r);
 
     // Formats the radius with a fixed number of decimal places, e.g. "2.0e0"
     std::string to_string(radius r, int decimals);
-
 
     template<real From>
     struct number_cast_t<radius, From>

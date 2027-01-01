@@ -1,10 +1,13 @@
+// The interface for getting notified when a view changes.
+
 #pragma once
 #include "numbers/radius.hpp"
 
 namespace fractals {
-class calculation_metrics;
+struct calculation_metrics;
 
-// Called back on any thread, but will not overlap
+// These are called on background threads, but never overlap. They shouldn't block,
+// or stop the calculation, which would wait for itself.
 class view_listener {
 public:
   virtual ~view_listener() = default;

@@ -1,3 +1,5 @@
+// Finds the center of a symmetrical view, see doc/symmetry.md.
+
 #pragma once
 #include "view_coords.hpp"
 

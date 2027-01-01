@@ -1,3 +1,9 @@
+/*
+  The interfaces for calculating a fractal. A `fractal` creates a
+  `fractal_calculation_factory`, which creates a `fractal_calculation` for each
+  image. See test/circle.cpp for how to implement them.
+*/
+
 #pragma once
 #include "fractal.hpp"
 #include "view_coords.hpp"
@@ -44,7 +50,7 @@ public:
   using view_coords = fractals::view_coords;
   virtual ~fractal_calculation() = default;
 
-  // Compute the point at the pixel position (x,y).
+  // Calculates the depth of the pixel (x,y), or 0 if it's in the set. Threadsafe.
   virtual double calculate(int x, int y) const = 0;
 
   // As above, but also finds the slope if possible.
@@ -64,14 +70,17 @@ public:
     return false;
   }
 
-  // Gets the average number of iterations, for fractals where this makes sense.
+  // The average number of iterations of the points calculated so far, where
+  // points that don't escape count as 0. Returns 0 if this isn't implemented.
   virtual double average_iterations() const;
 
-  // Gets the average number of skipped iterations, for fractals where this
-  // makes sense.
+  // How many of average_iterations() weren't calculated individually, because they
+  // were skipped by an approximation or shared with the rest of a tile.
   virtual double average_skipped() const;
 
-  virtual void initialize(const view_coords &c, int x, int y,
+  // Prepares to calculate an image that is w x h pixels, for example by
+  // calculating a reference orbit. Returns early if `stop` is set.
+  virtual void initialize(const view_coords &c, int w, int h,
                           std::atomic<bool> &stop) = 0;
 
   // Moves all points by a fraction of a pixel, until the next call to
@@ -89,7 +98,7 @@ public:
 };
 
 /*
-  A fractal that can be calculated in a point-wise fashion.
+  Creates the calculation for each image of a fractal.
 */
 class fractal_calculation_factory {
 public:
@@ -99,10 +108,11 @@ public:
 
   virtual std::string family() const = 0;
 
-  // Creates and initializes a new calculation.
-  // Called once for each generated fractal image.
+  // Creates and initializes the calculation of an image that is w x h pixels.
+  // This can return the same object as last time, in order to reuse its reference
+  // orbit, so the previous calculation must have finished.
   virtual std::shared_ptr<fractal_calculation>
-  create(const view_coords &c, int x, int y, std::atomic<bool> &stop) const = 0;
+  create(const view_coords &c, int w, int h, std::atomic<bool> &stop) const = 0;
 
   // Retrieve the initial coordinates for this fractal.
   virtual view_coords initial_coords() const = 0;

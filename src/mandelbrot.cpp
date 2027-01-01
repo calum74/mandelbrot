@@ -30,6 +30,7 @@ public:
                   std::atomic<bool> &stop) override {
 
     max_iterations = c.max_iterations;
+    points_calculated = total_iterations = skipped_iterations = 0;
 
     fractals::plane<HighPrecisionReal, DeltaReal> new_coords(c, w, h);
 
@@ -78,16 +79,13 @@ public:
     return {Calculation::order > 2 ? 0.0 : -0.5, 0.0, 2, 500};
   }
 
-  mutable long skipped_iterations = 0;
-  mutable long points_calculated = 0;
-  mutable long total_iterations = 0;
-
   double average_iterations() const override {
-    return double(total_iterations) / points_calculated;
+    return points_calculated ? double(total_iterations) / points_calculated : 0;
   }
 
   double average_skipped() const override {
-    return double(skipped_iterations) / points_calculated;
+    return points_calculated ? double(skipped_iterations) / points_calculated
+                             : 0;
   }
 
   // Calculates a single point of the fractal, at position (x,y).
@@ -137,7 +135,10 @@ public:
                                    std::decay_t<decltype(reference)>>
           tree(reference, coords, ref_x - shift_x, ref_y - shift_y,
                DeltaType{} - delta, max_iterations, options);
-      tree.calculate(1 << 16, needed, stop, fn);
+      const auto statistics = tree.calculate(1 << 16, needed, stop, fn);
+      points_calculated += statistics.pixels + statistics.interior_pixels;
+      total_iterations += statistics.total_iterations;
+      skipped_iterations += statistics.shared_iterations;
     });
     return true;
   }
@@ -148,17 +149,17 @@ private:
   double calculate(int x, int y, Derivative &derivative, Fn on_escape) const {
     auto z = orbits.lookup(get_delta(x + shift_x, y + shift_y));
 
-    points_calculated++;
+    points_calculated.fetch_add(1, std::memory_order_relaxed);
     long skipped = 0;
     const bool escaped = mandelbrot::iterate_until_escaped(
         z, max_iterations, SmallReal(1 << 16),
         &z.reference->get_bilinear_table(), &skipped,
         derivative);
-    skipped_iterations += skipped;
     if (!escaped)
       return 0;
 
-    total_iterations += z.iteration();
+    skipped_iterations.fetch_add(skipped, std::memory_order_relaxed);
+    total_iterations.fetch_add(z.iteration(), std::memory_order_relaxed);
 
     // This calculation creates a "fractional" iteration
     // used for smoother rendering.
@@ -220,7 +221,14 @@ private:
     return {delta.x, delta.y};
   }
 
-  // The maxumum number of iterations / bailout value.
+  // For average_iterations() and average_skipped(). Points are calculated by
+  // several threads. The iterations only include points that escape.
+  mutable std::atomic<long> points_calculated = 0;
+  mutable std::atomic<long> total_iterations = 0;
+  mutable std::atomic<long> skipped_iterations = 0;
+
+  // The maximum number of iterations. Points that take longer are assumed to be
+  // in the set.
   int max_iterations;
 
   // A mapping from points in the image to points in the complex plane.
@@ -276,7 +284,7 @@ const fractals::fractal &mandelbrot4_fractal =
     fractals::generate_fractal<mandelbrot_generator<4>>("Mandelbrot (power 4)");
 
 const fractals::fractal &mandelbrot5_fractal =
-    fractals::generate_fractal<mandelbrot_generator<5>>("Mandelbox (power 5)");
+    fractals::generate_fractal<mandelbrot_generator<5>>("Mandelbrot (power 5)");
 
 const fractals::fractal &mandelbrot6_fractal =
     fractals::generate_fractal<mandelbrot_generator<6>>("Mandelbrot (power 6)");
