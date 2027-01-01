@@ -138,6 +138,10 @@ public:
 
   bool empty() const { return levels.empty(); }
 
+  // Bit j%64 is set if there could be long steps from iteration j. The other steps
+  // start from 1 + a multiple of min_length.
+  std::uint64_t get_long_step_mask() const { return long_step_mask; }
+
   // Whether lookup() is likely to find a step. This is quicker, and is only wrong
   // if there is a long step, or `max_length` is very small.
   bool has_step(int j, double epsilon, double delta) const {

@@ -11,6 +11,12 @@
   one lane at a time: escaping, looking for cycles, and using the
   bilinear_table.
 
+  Neighbouring pixels often start from the same iteration, and stay at the same
+  position in the reference orbit for a long time. Until they separate, they are
+  calculated together, which is faster because they use the same values of the
+  reference orbit, and the same steps from the bilinear_table, so steps are also
+  vectorized. Each pixel still calculates all of its own iterations.
+
   In shallow views, a double is accurate enough without using perturbation. It's
   much faster to calculate z -> z^N + c, which doesn't need to load the reference
   orbit, or test whether to go back to its start. The state of a lane is still
@@ -84,7 +90,17 @@ template <int N, bool Extended> struct pixel_lanes {
   // Performs iterations until something needs to be checked. Returns how many.
   int iterate(int limit);
 
-  // The same, without using the reference orbit. Every lane must be at its start,
+  // The same, but every lane must be at the same position in the reference orbit.
+  // Uses the bilinear_table, for steps of up to `max_length` iterations in total.
+  // Also stops when the lanes are at different positions. Returns the number of
+  // iterations including those that were skipped.
+  int iterate_together(int limit, int max_length);
+  // Set by iterate_together()
+  bool separated; // Whether the lanes are at different positions
+  bool too_small; // Whether it stopped before a result that's too small
+  int skipped;    // How many iterations were skipped
+
+  // The same as iterate(), without using the reference orbit. Every lane must be at its start,
   // so epsilon is z.
   int iterate_directly(int limit);
 };
@@ -115,6 +131,7 @@ class pixel_batch : pixel_lanes<ReferenceOrbit::calculation::order, Extended> {
   using base::event;
   using base::iterate;
   using base::iterate_directly;
+  using base::iterate_together;
   using base::j;
   using base::last;
   using base::linear_norm;
@@ -128,7 +145,10 @@ class pixel_batch : pixel_lanes<ReferenceOrbit::calculation::order, Extended> {
   using base::old_vi;
   using base::old_vr;
   using base::pixel_size;
+  using base::separated;
+  using base::skipped;
   using base::thresholds;
+  using base::too_small;
   using base::values;
   using base::vi;
   using base::vr;
@@ -168,9 +188,34 @@ public:
   template <typename Fn>
   void calculate(const std::vector<batch_pixel> &pixels,
                  const std::atomic<bool> &stop, const Fn &fn) {
+    finished.clear();
+    if (direct)
+      calculate_separately(pixels, stop);
+    else {
+      calculate_together(pixels, stop);
+      calculate_separately(separate, stop);
+    }
+    for (const auto &f : finished)
+      fn(f.pixel, f.z, f.result);
+  }
+
+private:
+  struct finished_pixel {
+    batch_pixel pixel;
+    C z;
+    outcome result;
+  };
+
+  std::vector<finished_pixel> finished;
+
+  // Pixels that aren't at the same position as their neighbours
+  std::vector<batch_pixel> separate;
+
+  // Each lane has its own position in the reference orbit
+  void calculate_separately(const std::vector<batch_pixel> &pixels,
+                            const std::atomic<bool> &stop) {
     std::size_t next = 0;
     int active = 0;
-    finished.clear();
 
     auto load = [&](int i) {
       if (next < pixels.size()) {
@@ -217,18 +262,111 @@ public:
             (event[i] || lanes[i].pixel.n >= lanes[i].detector->window_end()))
           service(i);
     }
-    for (const auto &f : finished)
-      fn(f.pixel, f.z, f.result);
   }
 
-private:
-  struct finished_pixel {
-    batch_pixel pixel;
-    C z;
-    outcome result;
-  };
+  // Calculates consecutive pixels that start from the same place, until they
+  // separate. Then they are added to `separate`.
+  void calculate_together(const std::vector<batch_pixel> &pixels,
+                          const std::atomic<bool> &stop) {
+    separate.clear();
+    for (std::size_t first = 0, count; first < pixels.size() && !stop;
+         first += count) {
+      const auto &p = pixels[first];
+      count = 1;
+      while (count < Lanes && first + count < pixels.size() &&
+             pixels[first + count].n == p.n && pixels[first + count].j == p.j)
+        ++count;
+      if (count == 1)
+        separate.push_back(p);
+      else
+        calculate_group(&p, static_cast<int>(count), stop);
+    }
+  }
 
-  std::vector<finished_pixel> finished;
+  void calculate_group(const batch_pixel *pixels, int count,
+                       const std::atomic<bool> &stop) {
+    int active = count;
+    for (int i = 0; i < Lanes; ++i) {
+      if (i < count) {
+        set(i, pixels[i]);
+        lanes[i].detector.emplace(pixels[i].n, max_iterations);
+        alive[i] = -1;
+      } else
+        retire(i, pixels[0].j);
+    }
+
+    // When there are fewer pixels than this, it's faster to combine them with
+    // others
+    constexpr int min_active = 2;
+    bool first = true;
+    while (!stop) {
+      // Check all of the lanes before the first iteration
+      for (int i = 0; i < Lanes; ++i) {
+        if (!alive[i] ||
+            !(first || event[i] ||
+              lanes[i].pixel.n >= lanes[i].detector->window_end()))
+          continue;
+        const auto result = check_together(i);
+        if (result != outcome::carry_on) {
+          finished.push_back({get(i), {zr[i], zi[i]}, result});
+          retire(i, static_cast<int>(j[i]));
+          --active;
+        }
+      }
+      if (active < min_active || (!first && (separated || too_small)))
+        break;
+      first = false;
+
+      int limit = 4096, n = 0;
+      for (int i = 0; i < Lanes; ++i)
+        if (alive[i]) {
+          n = lanes[i].pixel.n;
+          limit = std::min(limit, lanes[i].detector->window_end() - n);
+        }
+      const int iterations = iterate_together(limit, max_iterations - n);
+      for (int i = 0; i < Lanes; ++i)
+        if (alive[i]) {
+          lanes[i].pixel.n += iterations;
+          lanes[i].detector->iterations_skipped(skipped);
+        }
+    }
+    for (int i = 0; i < Lanes; ++i)
+      if (alive[i]) {
+        if (!first && too_small)
+          finished.push_back({get(i), {zr[i], zi[i]}, outcome::unfinished});
+        else
+          separate.push_back(get(i));
+      }
+  }
+
+  // Makes a lane follow the reference orbit, so that it never separates from the
+  // others
+  void retire(int i, int position) {
+    batch_pixel unused{};
+    unused.j = position;
+    set(i, unused);
+    alive[i] = 0;
+    thresholds[i] = -1;
+  }
+
+  // The same as check(), without using the bilinear_table to skip iterations
+  outcome check_together(int i) {
+    const auto &p = lanes[i].pixel;
+    auto &detector = *lanes[i].detector;
+    if (norms[i] > max_norm)
+      return outcome::escaped;
+    if (p.n >= detector.window_end() && !detector.next_window(p.n))
+      return outcome::interior;
+    const bool detect = p.n - p.start >= min_interior_iterations;
+    if (detect && detector.is_candidate(norms[i])) {
+      const orbit_type orbit{
+          reference, p.delta, p.n, static_cast<int>(j[i]), {er[i], ei[i]}};
+      if (detector.is_interior(orbit, norms[i]))
+        return outcome::interior;
+    }
+    thresholds[i] = detect ? detector.candidate_threshold() : -1;
+    return outcome::carry_on;
+  }
 
   const ReferenceOrbit &reference;
   const bilinear_table &table;

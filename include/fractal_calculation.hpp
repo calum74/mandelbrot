@@ -18,6 +18,15 @@ struct sloping_value {
   float dy = std::numeric_limits<float>::quiet_NaN();
 };
 
+// How to calculate the pixels in calculate_tiles()
+enum class tile_method {
+  // Neighbouring pixels share as many iterations as possible
+  shared,
+  // Each pixel is calculated separately from the beginning. This is slower, but
+  // is otherwise the same, so is useful for comparison.
+  separate
+};
+
 struct calculated_point {
   int x, y;
   sloping_value value;
@@ -50,7 +59,8 @@ public:
   // without calling `fn` if this isn't implemented.
   virtual bool calculate_tiles(
       std::span<const char> needed, int threads, const std::atomic<bool> &stop,
-      const std::function<void(std::span<const calculated_point>)> &fn) const {
+      const std::function<void(std::span<const calculated_point>)> &fn,
+      tile_method method = tile_method::shared) const {
     return false;
   }
 

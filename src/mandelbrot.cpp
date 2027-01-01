@@ -124,12 +124,14 @@ public:
   bool calculate_tiles(
       std::span<const char> needed, int threads, const std::atomic<bool> &stop,
       const std::function<void(std::span<const fractals::calculated_point>)>
-          &fn) const override {
+          &fn,
+      fractals::tile_method method) const override {
     // If initialize() was stopped, then there might not be a reference orbit
     if (stop)
       return true;
     mandelbrot::orbit_tree_options options;
     options.threads = threads;
+    options.share_iterations = method == fractals::tile_method::shared;
     orbits.with_reference([&](const auto &reference, const DeltaType &delta) {
       const mandelbrot::orbit_tree<LowPrecisionType, DeltaType, 16,
                                    std::decay_t<decltype(reference)>>

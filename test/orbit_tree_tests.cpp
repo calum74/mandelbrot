@@ -135,6 +135,92 @@ void test_direct() {
   options = defaults;
 }
 
+// Calculates every pixel separately, by comparing it with one pixel at a time
+void test_separate() {
+  auto &options = fractals::get_orbit_tree_settings().options;
+  const auto defaults = options;
+  options.share_iterations = false;
+  // Above and below the smallest double, and where epsilon is near the limit of
+  // what can be calculated using a double. The orbit of the center is periodic in
+  // the last three, so orbits return to being extremely close to 0.
+  const auto views = {
+      view("Whole set", "-0.5", "0", "2", "1000"),
+      view("Small", "-0.749918729", "-0.024258923", "4e-9", "5000"),
+      view("Mech", "-0.56973917805030907432381", "0.63573327481760540268984",
+           "3.426e-20", "12292"),
+      view("Deep e-235", "0", "1", "1e-235", "3000"),
+      view("Deep e-244", "0", "1", "1e-244", "3000"),
+      view("Deep e-400", "0", "1", "1e-400", "5000"),
+      view("Period 1, e-100", "0", "0", "1e-100", "1000"),
+      view("Period 2, e-244", "-1", "0", "1e-244", "1000"),
+      view("Period 2, e-400", "-1", "0", "1e-400", "1000")};
+  for (int batch_pixels : {0, 1, 7, 512})
+    for (auto &v : views) {
+      options.batch_pixels = batch_pixels;
+      std::cout << "Separate, batches of " << batch_pixels << ", ";
+      assert(compare(2, mandelbrot_fractal, v, 61, 47) < 0.02);
+    }
+  options.batch_pixels = defaults.batch_pixels;
+  assert(compare(2, mandelbrot_fractal, *(views.begin() + 5), 61, 47, 0.5) <
+         0.02);
+  for (auto [power, fractal] :
+       {std::pair{3, &mandelbrot3_fractal}, {6, &mandelbrot6_fractal},
+        {7, &mandelbrot7_fractal}})
+    assert(compare(power, *fractal, *views.begin(), 61, 47) < 0.01);
+  // Fewer pixels than lanes
+  assert(compare(2, mandelbrot_fractal, *views.begin(), 1, 1) == 0);
+  assert(compare(2, mandelbrot_fractal, *views.begin(), 3, 1) == 0);
+  options = defaults;
+}
+
+// calculate_tiles() gives the same image using both methods, and skips pixels
+void test_tile_methods() {
+  constexpr int w = 90, h = 70;
+  auto mech = view("Mech", "-0.56973917805030907432381",
+                   "0.63573327481760540268984", "3.426e-20", "12292");
+  std::atomic<bool> stop = false;
+  auto factory = mandelbrot_fractal.create();
+  auto calculation = factory->create(get_coords(mech), w, h, stop);
+  std::vector<char> needed(w * h);
+  for (int i = 0; i < w * h; ++i)
+    needed[i] = i % 3 != 0;
+  auto run = [&](fractals::tile_method method) {
+    std::vector<double> depths(w * h, -1);
+    assert(calculation->calculate_tiles(
+        needed, 3, stop,
+        [&](auto points) {
+          for (auto &p : points) {
+            assert(depths[p.y * w + p.x] == -1); // Only calculated once
+            depths[p.y * w + p.x] = p.value.value;
+          }
+        },
+        method));
+    return depths;
+  };
+  const auto a = run(fractals::tile_method::shared),
+             b = run(fractals::tile_method::separate);
+  int different = 0;
+  for (int i = 0; i < w * h; ++i) {
+    assert((a[i] != -1) == needed[i] && (b[i] != -1) == needed[i]);
+    different += !(std::abs(a[i] - b[i]) <= 0.01);
+  }
+  std::cout << "Tile methods: " << different << " different\n";
+  assert(different < 0.02 * w * h);
+}
+
+// The caller's treatment of denormal numbers is restored
+void test_denormals() {
+  volatile double smallest = std::numeric_limits<double>::min();
+  assert(smallest / 2 > 0);
+  {
+    const mandelbrot::flush_denormals flush;
+#if defined(__SSE2__) || defined(__aarch64__)
+    assert(smallest / 2 == 0);
+#endif
+  }
+  assert(smallest / 2 > 0);
+}
+
 // All real numbers in [-2, 0.25] are in the set, although there are points next
 // to most of them that aren't.
 void test_real_axis() {
@@ -245,6 +331,9 @@ int main() {
   assert(compare(2, mandelbrot_fractal, whole, 150, 100) < 0.01);
   test_batches();
   test_direct();
+  test_separate();
+  test_tile_methods();
+  test_denormals();
   test_real_axis();
   assert(compare(2, mandelbrot_fractal, mech, 150, 100) < 0.02);
   assert(compare(2, mandelbrot_fractal, mech, 70, 100, 0.5) < 0.02);

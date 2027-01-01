@@ -9,6 +9,7 @@
 //   tree=1          Whether to measure the tree
 //   samples=0       How many pixels to compare with orbits at full precision
 //   max_iterations  Skip views with more iterations than this
+//   share=1         0 calculates every pixel separately, without using series
 //   terms, tolerance (as a power of 2), min_pixels, max_pixels, batch_pixels,
 //   min_direct_pixel (as a power of 2), threads
 //                   See orbit_tree_options
@@ -112,6 +113,7 @@ int main(int argc, char **argv) {
   settings.terms = get("terms", settings.terms);
   if (args.contains("tolerance"))
     options.tolerance = std::exp2(get("tolerance", 0));
+  options.share_iterations = get("share", options.share_iterations);
   options.min_pixels = get("min_pixels", options.min_pixels);
   options.max_pixels = get("max_pixels", options.max_pixels);
   options.batch_pixels = get("batch_pixels", options.batch_pixels);

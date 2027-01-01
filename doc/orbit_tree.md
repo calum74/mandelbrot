@@ -331,6 +331,45 @@ The limit is due to accuracy, not speed. In 33 places, with 400 random pixels in
 
 Above a radius of 2.2e-9, the reference orbit is also calculated using a `double`, so perturbation isn't any more accurate. The last row is below this. When using series, the difference is smaller (28 and 73 in the last row) because the tiles calculate the first part of each orbit.
 
+## Comparison with optimized BLA
+
+*Added on 1st January 2027.*
+
+The comparisons above are with the usual calculation, which doesn't use SIMD, so they exaggerate how much is due to the
+tree. `calculate_tiles()` can now calculate every pixel separately, using `tile_method::separate`. It uses the same
+threads, SIMD, table and derivatives, and the only difference is that pixels don't share iterations. (A tolerance of 0
+isn't the same, because tiles still share iterations while the higher terms are exactly 0.)
+
+These changes made separate pixels up to 2.8 times faster than only using independent lanes:
+
+- **Starting together.** `pixel_lanes::iterate_together()` keeps 2x2 pixels at the same position in the reference orbit
+  until they separate, and then they use independent lanes. Steps from the `bilinear_table` are vectorized. This also
+  helps the tree, by up to 24% in the cubic Julia set.
+- **Scaled starts.** In deep views, epsilon is divided by a power of 2 until it's large enough for a `double`, instead of
+  using `high_exponent_real`. Previously, pixels that started or became too small were finished without SIMD.
+- **Flushing denormal numbers to 0**, see [flush_denormals.hpp](../include/flush_denormals.hpp). This saves about 35% (excluding the reference orbit) in
+  *Magnum Opus Ex* and 20% in *Deep e-244*, or 13% in *Deep e-244* when using the tree.
+
+Milliseconds using `mandelbrot-bench` with 8 threads, on an Intel Core i5-1240P at 1900x1200:
+
+| View | Separate | Tree | Speedup |
+|---|---|---|---|
+| Whole set | 64 | 59 | 1.1 |
+| Seahorse | 185 | 126 | 1.5 |
+| Voyage | 732 | 572 | 1.3 |
+| Flare | 161 | 56 | 2.9 |
+| Just Julia | 1626 | 242 | 6.7 |
+| Another cartwheel | 2556 | 705 | 3.6 |
+| Flower | 816 | 101 | 8.1 |
+| Tick Tock | 1468 | 349 | 4.2 |
+| Deep e-244 | 483 | 297 | 1.6 |
+| Cornflowers | 351 | 79 | 4.4 |
+| Magnum Opus Ex | 1210 | 532 | 2.3 |
+| Cubic Julia 2 | 1501 | 866 | 1.7 |
+
+The average is 2.7, or 2.2 at 800x600. The accuracy is the same: for 200 random pixels in each of 48 views of up to
+20,000 iterations, 0.56% were wrong using separate pixels, 0.52% using the tree and 0.53% using the usual calculation.
+
 ## Limits
 
 The tree can't help when:

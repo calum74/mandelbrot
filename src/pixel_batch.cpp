@@ -2,6 +2,8 @@
 
 #include "pixel_batch.hpp"
 
+#include <algorithm>
+
 namespace {
 std::int64_t to_mask(bool b) { return -std::int64_t(b); }
 
@@ -53,6 +55,9 @@ masks operator|(const masks &a, const masks &b) {
 masks operator&(const masks &a, const masks &b) {
   return for_lanes<masks>([&](int i) { return a[i] & b[i]; });
 }
+masks operator~(const masks &a) {
+  return for_lanes<masks>([&](int i) { return ~a[i]; });
+}
 masks less(const doubles &a, const doubles &b) {
   return for_lanes<masks>([&](int i) { return to_mask(a[i] < b[i]); });
 }
@@ -82,7 +87,55 @@ doubles fill(double x) {
   return result;
 }
 
+masks fill_mask(std::int64_t x) {
+  masks result = {x, x, x, x};
+  return result;
+}
+
 bool any(const masks &m) { return (m[0] | m[1] | m[2] | m[3]) != 0; }
+bool all(const masks &m) { return (m[0] & m[1] & m[2] & m[3]) != 0; }
+
+doubles magnitude(const doubles &x) {
+  const auto zero = fill(0);
+  return choose(less(x, zero), zero - x, x);
+}
+
+// One iteration of epsilon and the derivative, using perturbation. Z is the value
+// of the reference orbit, and z = Z + epsilon.
+template <int N>
+[[gnu::always_inline]] inline void
+step(const doubles &Zr, const doubles &Zi, const doubles &zr, const doubles &zi,
+     const doubles &dr, const doubles &di, const doubles &pixel, doubles &er,
+     doubles &ei, doubles &vr, doubles &vi) {
+  const auto x = er, y = ei, vx = vr, vy = vi;
+  doubles ax, ay; // epsilon is multiplied by this
+  doubles bx, by; // The derivative is multiplied by this
+  if constexpr (N == 2) {
+    ax = Zr + Zr + x;
+    ay = Zi + Zi + y;
+    bx = zr + zr;
+    by = zi + zi;
+  } else {
+    // (z^N - Z^N) / (z - Z) = z^(N-1) + z^(N-2).Z + ... + Z^(N-1)
+    auto px = zr, py = zi; // A power of z
+    ax = zr + Zr;
+    ay = zi + Zi;
+    for (int k = 2; k < N; ++k) {
+      const auto qx = px * zr - py * zi, qy = px * zi + py * zr;
+      const auto sx = ax * Zr - ay * Zi + qx, sy = ax * Zi + ay * Zr + qy;
+      px = qx;
+      py = qy;
+      ax = sx;
+      ay = sy;
+    }
+    bx = double(N) * px;
+    by = double(N) * py;
+  }
+  er = ax * x - ay * y + dr;
+  ei = ax * y + ay * x + di;
+  vr = bx * vx - by * vy + pixel;
+  vi = bx * vy + by * vx;
+}
 } // namespace
 
 /*
@@ -112,33 +165,7 @@ int mandelbrot::pixel_lanes<N, Extended>::iterate(int limit) {
     const auto x = er, y = ei, vx = vr, vy = vi;
     const std::int64_t i0 = j0, i1 = j1, i2 = j2, i3 = j3;
 
-    doubles ax, ay; // epsilon is multiplied by this
-    doubles bx, by; // The derivative is multiplied by this
-    if constexpr (N == 2) {
-      ax = Zr + Zr + x;
-      ay = Zi + Zi + y;
-      bx = zr + zr;
-      by = zi + zi;
-    } else {
-      // (z^N - Z^N) / (z - Z) = z^(N-1) + z^(N-2).Z + ... + Z^(N-1)
-      auto px = zr, py = zi; // A power of z
-      ax = zr + Zr;
-      ay = zi + Zi;
-      for (int k = 2; k < N; ++k) {
-        const auto qx = px * zr - py * zi, qy = px * zi + py * zr;
-        const auto sx = ax * Zr - ay * Zi + qx, sy = ax * Zi + ay * Zr + qy;
-        px = qx;
-        py = qy;
-        ax = sx;
-        ay = sy;
-      }
-      bx = double(N) * px;
-      by = double(N) * py;
-    }
-    er = ax * x - ay * y + dr;
-    ei = ax * y + ay * x + di;
-    vr = bx * vx - by * vy + pixel;
-    vi = bx * vy + by * vx;
+    step<N>(Zr, Zi, zr, zi, dr, di, pixel, er, ei, vr, vi);
 
     const auto &Z0 = values[++j0], &Z1 = values[++j1], &Z2 = values[++j2],
                &Z3 = values[++j3];
@@ -204,6 +231,169 @@ int mandelbrot::pixel_lanes<N, Extended>::iterate(int limit) {
       return steps;
     }
   }
+}
+
+/*
+  The state must stay in registers, so nothing in the loop can take its address.
+  Everything unusual uses a single test, and is then handled outside the inner
+  loop.
+*/
+template <int N, bool Extended>
+int mandelbrot::pixel_lanes<N, Extended>::iterate_together(int limit,
+                                                           int max_length) {
+  auto er = load<doubles>(this->er), ei = load<doubles>(this->ei),
+       vr = load<doubles>(this->vr), vi = load<doubles>(this->vi),
+       zr = load<doubles>(this->zr), zi = load<doubles>(this->zi);
+  const auto dr = load<doubles>(this->dr), di = load<doubles>(this->di),
+             pixel = fill(pixel_size), largest = fill(max_norm),
+             smallest = fill(1e-280),
+             thresholds = load<doubles>(this->thresholds),
+             lowest = choose(less(thresholds, smallest), smallest, thresholds);
+  const auto alive = load<masks>(this->alive);
+  const double max_delta =
+      *std::max_element(max_deltas.begin(), max_deltas.end());
+  const auto *const values = this->values;
+  const auto &table = *steps_table;
+  const std::int64_t last = this->last;
+  const bool use_table = !table.empty();
+  const auto long_starts = table.get_long_step_mask();
+  const auto can_start = [=](std::int64_t j) {
+    return (j - 1) % bilinear_table::min_length == 0 ||
+           (long_starts >> (j % 64) & 1);
+  };
+  const auto is_small = [=](const doubles &norms, const doubles &er,
+                            const doubles &ei) {
+    auto small = less(norms, smallest);
+    if constexpr (Extended)
+      small = small | less(magnitude(er) + magnitude(ei), fill(min_epsilon));
+    return small;
+  };
+
+  std::int64_t position = j[0];
+  int iterations = 0, total_skipped = 0;
+  bool apart = false, small = false;
+  doubles norms;
+  masks events{}, positions;
+
+  while (true) {
+    auto x = er, y = ei, vx = vr, vy = vi;
+    int length = 1;
+    const bilinear_step *skip = nullptr;
+    masks unusual;
+    if (use_table && can_start(position)) {
+      const std::complex<double> Z = values[position];
+      if (all(less_equal(er * er + ei * ei,
+                         fill(linear_norm * numbers::norm(Z))))) {
+        const auto sizes = magnitude(er) + magnitude(ei);
+        skip = table.lookup(static_cast<int>(position),
+                            std::max({sizes[0], sizes[1], sizes[2], sizes[3]}),
+                            max_delta, max_length - iterations, length);
+      }
+    }
+    if (skip) {
+      const auto Ar = fill(skip->A.real()), Ai = fill(skip->A.imag()),
+                 Br = fill(skip->B.real()), Bi = fill(skip->B.imag());
+      er = (Ar * x - Ai * y) + (Br * dr - Bi * di);
+      ei = (Ar * y + Ai * x) + (Br * di + Bi * dr);
+      vr = (Ar * vx - Ai * vy) + Br * pixel;
+      vi = (Ar * vy + Ai * vx) + Bi * pixel;
+      position += length;
+      iterations += length;
+      total_skipped += length - 1;
+      const std::complex<double> Z = values[position];
+      zr = fill(Z.real()) + er;
+      zi = fill(Z.imag()) + ei;
+      norms = zr * zr + zi * zi;
+      unusual = less(norms, er * er + ei * ei) | less_equal(norms, lowest) |
+                less(largest, norms) | is_small(norms, er, ei);
+    } else {
+      length = 1;
+      const auto end = std::min(last, position + std::max(limit - iterations, 1));
+      const auto first = position;
+      while (true) {
+        const std::complex<double> Z = values[position];
+        x = er;
+        y = ei;
+        vx = vr;
+        vy = vi;
+        step<N>(fill(Z.real()), fill(Z.imag()), zr, zi, dr, di, pixel, er, ei,
+                vr, vi);
+        ++position;
+        zr = fill(values[position].real()) + er;
+        zi = fill(values[position].imag()) + ei;
+        norms = zr * zr + zi * zi;
+        unusual = less(norms, er * er + ei * ei) | less_equal(norms, lowest) |
+                  less(largest, norms);
+        if constexpr (Extended)
+          unusual = unusual | is_small(norms, er, ei);
+        if (any(unusual) || position >= end ||
+            (use_table && can_start(position)))
+          break;
+      }
+      iterations += static_cast<int>(position - first);
+    }
+
+    if (any(unusual) || position == last) [[unlikely]] {
+      if (any(is_small(norms, er, ei) & alive)) {
+        // Go back to before this
+        small = true;
+        er = x;
+        ei = y;
+        vr = vx;
+        vi = vy;
+        position -= length;
+        iterations -= length;
+        total_skipped -= length - 1;
+        zr = fill(values[position].real()) + er;
+        zi = fill(values[position].imag()) + ei;
+        norms = zr * zr + zi * zi;
+        break;
+      }
+      events = (less(largest, norms) | less_equal(norms, thresholds)) & alive;
+      const auto rebase =
+          position == last ? fill_mask(-1) : less(norms, er * er + ei * ei);
+      er = choose(rebase, zr, er);
+      ei = choose(rebase, zi, ei);
+      if (any(alive & ~rebase)) {
+        if (any(alive & rebase)) {
+          apart = true;
+          positions = fill_mask(position) & ~rebase;
+          break;
+        }
+      } else
+        position = 0;
+      if (any(events))
+        break;
+    }
+    if (iterations >= limit)
+      break;
+  }
+  if (!apart)
+    positions = fill_mask(position);
+
+  separated = apart;
+  too_small = small;
+  skipped = total_skipped;
+  store(this->er, er);
+  store(this->ei, ei);
+  store(this->vr, vr);
+  store(this->vi, vi);
+  store(this->zr, zr);
+  store(this->zi, zi);
+  store(this->norms, norms);
+  store(event, events);
+  store(j, positions);
+  for (int i = 0; i < Lanes; ++i) {
+    Zr[i] = values[j[i]].real();
+    Zi[i] = values[j[i]].imag();
+  }
+  // check() only needs these if the result was too small, which was handled here
+  old_j = j;
+  old_er = this->er;
+  old_ei = this->ei;
+  old_vr = this->vr;
+  old_vi = this->vi;
+  return iterations;
 }
 
 template <int N, bool Extended>

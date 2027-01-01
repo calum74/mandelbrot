@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "flush_denormals.hpp"
 #include "fractal_calculation.hpp"
 #include "orbit.hpp"
 #include "pixel_batch.hpp"
@@ -204,6 +205,11 @@ private:
 };
 
 struct orbit_tree_options {
+  // If this is false, then every pixel is calculated separately from its first
+  // iteration, and tiles only divide up the work. Everything else is the same, so
+  // this measures how much is saved by sharing iterations.
+  bool share_iterations = true;
+
   // The largest size of the last terms, relative to the whole series
   double tolerance = 0x1p-40;
 
@@ -282,6 +288,8 @@ public:
     real_reference =
         std::all_of(reference.data(), reference.data() + reference.size(),
                     [](const C &z) { return z.imag() == 0; });
+    pixel_offset = {numbers::number_cast<double>(offset.real() / pixel_size),
+                    numbers::number_cast<double>(offset.imag() / pixel_size)};
     column = {cos, sin};
     row = numbers::number_cast<double>(plane.dy / plane.dx) *
           std::complex<double>{-sin, cos};
@@ -302,6 +310,7 @@ public:
     scheduler work(threads, make_root(area));
     std::vector<orbit_tree_statistics> statistics(threads);
     auto run = [&](int i) {
+      const flush_denormals flush;
       // Not shared, to avoid contention
       orbit_tree_statistics s;
       worker<Fn>{*this, max_norm, needed, stop, fn, work, s}.run();
@@ -360,6 +369,7 @@ private:
   delta_real pixel_size;
   double ref_x, ref_y;
   DeltaType offset;
+  std::complex<double> pixel_offset; // The same, in pixels
   std::complex<double> column, row; // The direction of the pixels
   int max_iterations;
   orbit_tree_options options;
@@ -520,6 +530,8 @@ private:
     std::vector<tile> stack = {};
     std::vector<fractals::calculated_point> points = {};
     std::vector<batch_pixel> batch = {}; // Pixels waiting to be calculated
+    std::vector<batch_pixel> current_batch = {};
+    std::vector<batch_pixel> unfinished = {}; // These need more precision
 
     enum class result { split, pixels, interior, change_type };
 
@@ -540,9 +552,10 @@ private:
           t = std::move(stack.back());
           stack.pop_back();
           calculate(t);
-          if (!batch.empty() &&
-              (stack.empty() ||
-               batch.size() >= std::size_t(tree.options.batch_pixels)))
+          // This can add pixels to the next batch
+          while (!batch.empty() &&
+                 (stack.empty() ||
+                  batch.size() >= std::size_t(tree.options.batch_pixels)))
             calculate_batch();
         }
       }
@@ -551,6 +564,13 @@ private:
     void calculate(tile &t) {
       ++statistics.tiles;
       const auto pixels = t.area.pixels();
+      if (!tree.options.share_iterations) {
+        if (pixels > tree.options.min_pixels)
+          split(t);
+        else
+          calculate_pixels(t);
+        return;
+      }
       switch (iterate(t)) {
       case result::interior:
         if (stop)
@@ -776,7 +796,23 @@ private:
         fn(std::span<const fractals::calculated_point>(points));
     }
 
+    // Calls fn for each pixel that is needed, in squares of 2x2 pixels so that
+    // neighbours are calculated together
+    template <typename PixelFn>
+    void for_each_square(const tile &t, PixelFn pixel) {
+      const auto &a = t.area;
+      points.clear();
+      for (int y = a.y0; y < a.y1 && !stop; y += 2)
+        for (int x = a.x0; x < a.x1; x += 2)
+          for (int y1 = y; y1 < std::min(y + 2, a.y1); ++y1)
+            for (int x1 = x; x1 < std::min(x + 2, a.x1); ++x1)
+              if (needed[std::size_t(y1) * tree.width + x1])
+                pixel(x1, y1);
+    }
+
     void calculate_pixels(const tile &t) {
+      if (t.current.n == 0 && tree.options.batch_pixels > 0)
+        return start_pixels(t);
       if constexpr (extended) {
         // The usual calculation is much slower, because nearly every operation
         // needs to be normalized. A real pixel is a special case, which needs its
@@ -789,7 +825,7 @@ private:
           const auto delta = numbers::number_cast<C>(t.delta);
           const double pixel_size =
               numbers::number_cast<double>(tree.pixel_size);
-          for_each_pixel(t, [&](int x, int y) {
+          for_each_square(t, [&](int x, int y) {
             const auto offset = tree.direction(
                 std::complex<double>{double(x), double(y)} - t.area.center());
             const auto [distance, slope] = series.evaluate(offset / t.radius);
@@ -801,10 +837,269 @@ private:
                              delta + offset * pixel_size, slope / t.radius,
                              t.current.n});
           });
+          if (!points.empty())
+            fn(std::span<const fractals::calculated_point>(points));
           return;
         }
       }
-      for_each_pixel(t, [&](int x, int y) { calculate_pixel(t, x, y); });
+      for_each_square(t, [&](int x, int y) { calculate_pixel(t, x, y); });
+      if (!points.empty())
+        fn(std::span<const fractals::calculated_point>(points));
+    }
+
+    struct group_pixel {
+      int x, y;
+      int start; // See batch_pixel
+    };
+
+    // The state of a group of pixels. Epsilon and the derivative are divided by
+    // pixel_size * 2^exponent, and delta is divided by pixel_size.
+    struct scaled_group {
+      int n = 1, j = 1, exponent = 0;
+      std::array<C, pixel_lane_count> delta, epsilon, derivative;
+    };
+
+    // Adds all pixels to `batch`, from the beginning of their orbits
+    void start_pixels(const tile &t) {
+      if constexpr (extended) {
+        std::array<group_pixel, pixel_lane_count> group;
+        int count = 0;
+        for_each_square(t, [&](int x, int y) {
+          group[count++] = {x, y, 0};
+          if (count == group.size()) {
+            start_group({group.data(), group.size()});
+            count = 0;
+          }
+        });
+        if (count)
+          start_group({group.data(), std::size_t(count)});
+        if (!points.empty())
+          fn(std::span<const fractals::calculated_point>(points));
+      } else
+        for_each_square(t, [&](int x, int y) {
+          ++statistics.pixels;
+          batch.push_back({x, y, 0, 0, {}, tree.get_delta({double(x), double(y)}),
+                           {}, 0});
+        });
+    }
+
+    /*
+      Starts a few neighbouring pixels, until epsilon is large enough for a
+      double. Before then, epsilon is so small that nearly every iteration is
+      linear. So we can divide epsilon, delta and the derivative by the same
+      scale, which is the size of a pixel multiplied by a power of 2. This is much
+      faster than using DeltaType, which is only needed when the orbit is
+      extremely close to 0.
+    */
+    void start_group(std::span<const group_pixel> group) {
+      scaled_group s;
+      for (std::size_t i = 0; i < group.size(); ++i) {
+        s.delta[i] = get_pixel_delta(group[i]);
+        s.epsilon[i] = s.delta[i];
+        s.derivative[i] = 1;
+      }
+      statistics.pixels += group.size();
+      if (!continue_group(s, group, true))
+        for (auto [x, y, start] : group)
+          start_slowly(x, y);
+    }
+
+    // The distance from the reference orbit, in pixels
+    C get_pixel_delta(const group_pixel &p) const {
+      return tree.direction(C{p.x - tree.ref_x, p.y - tree.ref_y}) +
+             tree.pixel_offset;
+    }
+
+    // Continues pixels that are at the same place, and whose epsilon is about to
+    // be too small for a double
+    void resume_group(std::span<const batch_pixel> pixels) {
+      std::array<group_pixel, pixel_lane_count> group;
+      std::array<DeltaType, pixel_lane_count> epsilons, derivatives;
+      const int count = static_cast<int>(pixels.size());
+      scaled_group s;
+      s.n = pixels[0].n;
+      s.j = pixels[0].j;
+      for (int i = 0; i < count; ++i) {
+        const auto &p = pixels[i];
+        group[i] = {p.x, p.y, p.start};
+        s.delta[i] = get_pixel_delta(group[i]);
+        epsilons[i] =
+            numbers::normalize(numbers::number_cast<DeltaType>(p.epsilon));
+        derivatives[i] =
+            numbers::normalize(numbers::number_cast<DeltaType>(p.derivative));
+      }
+      set_scaled(s, epsilons, derivatives, count);
+      if (!continue_group(s, {group.data(), pixels.size()}, false))
+        for (auto &p : pixels)
+          resume_pixel(p);
+    }
+
+    // `ready` is whether the pixels can be added to the batch before doing any
+    // iterations. Returns false if this needs to be done another way.
+    bool continue_group(scaled_group &s, std::span<const group_pixel> group,
+                        bool ready) {
+      using numbers::number_cast;
+      const int count = static_cast<int>(group.size());
+      const C *const values = tree.reference.data();
+      const int last = static_cast<int>(tree.reference.size()) - 1;
+      const double pixel_size = number_cast<double>(tree.pixel_size);
+      double max_delta = 0;
+      for (int i = 0; i < count; ++i)
+        max_delta = std::max(max_delta, magnitude_bound(s.delta[i]));
+      // This can underflow, but only if it's too small to matter
+      max_delta *= pixel_size;
+
+      for (; s.n < tree.max_iterations; ready = true) {
+        double largest = 0;
+        for (int i = 0; i < count; ++i)
+          largest = std::max({largest, magnitude_bound(s.epsilon[i]),
+                              magnitude_bound(s.derivative[i])});
+        if (!std::isfinite(largest))
+          return false;
+        if (largest > 0x1p64) {
+          const int shift = std::ilogb(largest);
+          const double f = std::ldexp(1, -shift);
+          for (int i = 0; i < count; ++i) {
+            s.epsilon[i] *= f;
+            s.derivative[i] *= f;
+          }
+          s.exponent += shift;
+        }
+        const double scale = number_cast<double>(
+            tree.pixel_size * delta_real(1.0, s.exponent));
+        double bound = 0, smallest = std::numeric_limits<double>::infinity();
+        for (int i = 0; i < count; ++i) {
+          const double size = magnitude_bound(s.epsilon[i]) * scale;
+          bound = std::max(bound, size);
+          smallest = std::min(smallest, size);
+        }
+
+        // Some pixels could still be extremely close to the reference orbit
+        if (ready && s.j != last && bound > 0x1p-780 &&
+            !(smallest > batch_type::min_start))
+          return false;
+        if (ready && s.j != last && smallest > batch_type::min_start) {
+          for (int i = 0; i < count; ++i)
+            batch.push_back({group[i].x, group[i].y, s.n, s.j,
+                             s.epsilon[i] * scale, s.delta[i] * pixel_size,
+                             s.derivative[i] * scale, group[i].start});
+          return true;
+        }
+
+        int length = 1;
+        C A, B;
+        const double size = magnitude_bound(values[s.j]);
+        if (const auto *step =
+                s.j == last ? nullptr
+                            : tree.table.lookup(s.j, bound, max_delta,
+                                                tree.max_iterations - s.n,
+                                                length)) {
+          A = step->A;
+          B = step->B;
+        } else if (s.j == last || size < 0x1p-950 || bound > 0x1p-60 * size) {
+          // Either this isn't linear, or a double isn't precise enough, or it goes
+          // back to the start of the reference orbit
+          if (!careful_step(s, group))
+            return false;
+          continue;
+        } else {
+          length = 1;
+          A = double(power) * numbers::pow<power - 1>(values[s.j]);
+          B = 1;
+        }
+        // If this underflows then delta is too small to matter, because B is never
+        // much larger than A
+        B *= std::ldexp(1, -s.exponent);
+        for (int i = 0; i < count; ++i) {
+          s.epsilon[i] =
+              numbers::mul(A, s.epsilon[i]) + numbers::mul(B, s.delta[i]);
+          s.derivative[i] = numbers::mul(A, s.derivative[i]) + B;
+        }
+        s.n += length;
+        s.j += length;
+      }
+      for (auto &p : group)
+        points.push_back({p.x, p.y, {0, 0, 0}});
+      return true;
+    }
+
+    // One iteration without any approximations, using DeltaType. Returns false if
+    // the pixels can't be continued together.
+    bool careful_step(scaled_group &s,
+                      std::span<const group_pixel> group) {
+      using numbers::number_cast, numbers::normalize;
+      const int count = static_cast<int>(group.size());
+      const int last = static_cast<int>(tree.reference.size()) - 1;
+      const delta_real scale = tree.pixel_size * delta_real(1.0, s.exponent);
+      const auto multiply = [](const C &x, const delta_real &y) {
+        return normalize(
+            DeltaType{delta_real(x.real()) * y, delta_real(x.imag()) * y});
+      };
+      std::array<DeltaType, pixel_lane_count> epsilons, derivatives;
+      int next_j = 0;
+      for (int i = 0; i < count; ++i) {
+        auto epsilon = multiply(s.epsilon[i], scale);
+        const C Z = tree.reference[s.j];
+        const DeltaType z = normalize(
+            (small_orbit_values::is_small(Z)
+                 ? number_cast<DeltaType>(tree.reference.small_value(s.j))
+                 : number_cast<DeltaType>(Z)) +
+            epsilon);
+        int j = s.j;
+        if (j == last || numbers::norm(z) < numbers::norm(epsilon)) {
+          epsilon = z;
+          j = 0;
+        }
+        perturbation_orbit<C, DeltaType, ReferenceOrbit> orbit{
+            tree.reference,
+            tree.get_delta({double(group[i].x), double(group[i].y)}), s.n, j,
+            epsilon};
+        if (numbers::norm(*orbit) > max_norm)
+          return false;
+        orbit_derivative<DeltaType> derivative(
+            tree.pixel_size, multiply(s.derivative[i], scale));
+        derivative.step(orbit);
+        ++orbit;
+        if (i > 0 && orbit.reference_iteration() != next_j)
+          return false;
+        next_j = orbit.reference_iteration();
+        epsilons[i] = orbit.epsilon;
+        derivatives[i] = *derivative;
+      }
+      ++s.n;
+      s.j = next_j;
+      set_scaled(s, epsilons, derivatives, count);
+      return true;
+    }
+
+    // Chooses the scale of a group
+    void set_scaled(scaled_group &s, std::span<const DeltaType> epsilons,
+                    std::span<const DeltaType> derivatives, int count) const {
+      int exponent = std::numeric_limits<int>::min();
+      for (int i = 0; i < count; ++i)
+        for (const auto &x : {epsilons[i], derivatives[i]})
+          for (const auto &part : {x.real(), x.imag()})
+            if (part.mantissa() != 0)
+              exponent = std::max(exponent, part.exponent());
+      const int pixel_exponent = tree.pixel_size.exponent();
+      s.exponent = exponent > pixel_exponent ? exponent - pixel_exponent : 0;
+      const delta_real scale = tree.pixel_size * delta_real(1.0, s.exponent);
+      const auto divide = [&](const DeltaType &x) {
+        return C{numbers::number_cast<double>(x.real() / scale),
+                 numbers::number_cast<double>(x.imag() / scale)};
+      };
+      for (int i = 0; i < count; ++i) {
+        s.epsilon[i] = divide(epsilons[i]);
+        s.derivative[i] = divide(derivatives[i]);
+      }
+    }
+
+    // Starts a pixel using DeltaType
+    void start_slowly(int x, int y) {
+      perturbation_orbit<C, DeltaType, ReferenceOrbit> z{
+          tree.reference, tree.get_delta({double(x), double(y)})};
+      orbit_derivative<DeltaType> derivative(tree.pixel_size);
+      resume_pixel(x, y, 0, z, derivative);
     }
 
     // Calculates a pixel, or adds it to `batch`
@@ -836,6 +1131,7 @@ private:
                            numbers::number_cast<C>(*derivative), t.current.n});
           return;
         }
+        return resume_pixel(x, y, t.current.n, z, derivative);
       }
       finish_pixel(x, y, t.current.n, z, derivative);
     }
@@ -858,18 +1154,66 @@ private:
       points.push_back({x, y, tree.get_value(z, iteration, derivative)});
     }
 
-    // Continues a pixel that needs more precision
+    // Continues a pixel that can't be calculated using a double. This is slow, so
+    // it's added to the next batch as soon as possible, which is usually after
+    // a few steps. Always does at least one.
+    void resume_pixel(int x, int y, int start,
+                      perturbation_orbit<C, DeltaType, ReferenceOrbit> &z,
+                      orbit_derivative<DeltaType> &derivative) {
+      struct {
+        void iterations_skipped(int) {}
+      } no_detector;
+      // This can underflow, but only if it's too small to matter
+      const double delta =
+          magnitude_bound(numbers::number_cast<C>(z.get_delta()));
+      C epsilon;
+      do {
+        if (numbers::norm(*z) > max_norm)
+          return add_escaped(x, y, start, z.iteration(), *z,
+                             numbers::number_cast<C>(*derivative));
+        if (z.iteration() >= tree.max_iterations) {
+          points.push_back({x, y, {0, 0, 0}});
+          return;
+        }
+        advance_orbit<C>(z, derivative, no_detector, &tree.table, delta,
+                         tree.max_iterations, nullptr);
+        epsilon = numbers::number_cast<C>(z.epsilon);
+      } while (extended && !(magnitude_bound(epsilon) > batch_type::min_start));
+      batch.push_back({x, y, z.iteration(), z.reference_iteration(), epsilon,
+                       numbers::number_cast<C>(z.get_delta()),
+                       numbers::number_cast<C>(*derivative), start});
+    }
+
     void resume_pixel(const batch_pixel &p) {
+      if (stop)
+        return;
       using numbers::number_cast, numbers::normalize;
       perturbation_orbit<C, DeltaType, ReferenceOrbit> z{
           tree.reference, tree.get_delta({double(p.x), double(p.y)}), p.n, p.j,
           normalize(number_cast<DeltaType>(p.epsilon))};
       orbit_derivative<DeltaType> derivative(
           tree.pixel_size, normalize(number_cast<DeltaType>(p.derivative)));
-      finish_pixel(p.x, p.y, p.start, z, derivative);
+      resume_pixel(p.x, p.y, p.start, z, derivative);
     }
 
     using batch_type = pixel_batch<ReferenceOrbit, extended>;
+
+    void resume_unfinished() {
+      for (std::size_t first = 0, count; first < unfinished.size() && !stop;
+           first += count) {
+        const auto &p = unfinished[first];
+        count = 1;
+        if constexpr (extended) {
+          while (count < pixel_lane_count && first + count < unfinished.size() &&
+                 unfinished[first + count].n == p.n &&
+                 unfinished[first + count].j == p.j)
+            ++count;
+          resume_group({&p, count});
+        } else
+          resume_pixel(p);
+      }
+      unfinished.clear();
+    }
 
     void calculate_batch() {
       points.clear();
@@ -878,16 +1222,18 @@ private:
                              tree.max_iterations, max_norm,
                              tree.options.min_direct_pixel);
       using outcome = typename batch_type::outcome;
+      current_batch.swap(batch);
+      batch.clear();
       calculation.calculate(
-          batch, stop, [&](const batch_pixel &p, const C &z, outcome result) {
+          current_batch, stop, [&](const batch_pixel &p, const C &z, outcome result) {
             if (result == outcome::escaped)
               add_escaped(p.x, p.y, p.start, p.n, z, p.derivative);
             else if (result == outcome::interior)
               points.push_back({p.x, p.y, {0, 0, 0}});
             else
-              resume_pixel(p);
+              unfinished.push_back(p);
           });
-      batch.clear();
+      resume_unfinished();
       if (!points.empty())
         fn(std::span<const fractals::calculated_point>(points));
     }

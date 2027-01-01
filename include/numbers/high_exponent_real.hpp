@@ -1,6 +1,9 @@
 #pragma once
 
+#include <bit>
 #include <cmath>
+#include <concepts>
+#include <cstdint>
 #include <iostream>
 
 #include "number_cast.hpp"
@@ -107,6 +110,19 @@ namespace numbers
     return a + -b;
   }
 
+  // 2^n, where n < 0. This is much faster than std::exp2(), which is important
+  // because every addition needs it.
+  template <typename D> D negative_power(auto n)
+  {
+    if constexpr (std::same_as<D, double>)
+    {
+      // Anything smaller is insignificant when it's added to a normalized number
+      return n < -1022 ? 0.0 : std::bit_cast<double>(std::uint64_t(1023 + n) << 52);
+    }
+    else
+      return (D)std::exp2(n);
+  }
+
   template <typename D, typename E, bool N1, bool N2>
   high_exponent_real<D, E, false> operator+(high_exponent_real<D, E, N1> a,
                                             high_exponent_real<D, E, N2> b)
@@ -121,13 +137,13 @@ namespace numbers
     {
       // Convert b to a's exponent
       return {a.mantissa() +
-                  b.mantissa() * (D)std::exp2(b.exponent() - a.exponent()),
+                  b.mantissa() * negative_power<D>(b.exponent() - a.exponent()),
               a.exponent()};
     }
     else if (a.exponent() < b.exponent())
     {
       // Convert a to b's exponent
-      return {a.mantissa() * (D)std::exp2(a.exponent() - b.exponent()) +
+      return {a.mantissa() * negative_power<D>(a.exponent() - b.exponent()) +
                   b.mantissa(),
               b.exponent()};
     }
