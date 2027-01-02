@@ -2,6 +2,8 @@
 
 #pragma once
 #include "orbit.hpp"
+#include <algorithm>
+#include <cstdint>
 #include <future>
 #include <memory>
 
@@ -41,6 +43,10 @@ class orbit_manager {
   using reference_ptr = std::shared_ptr<reference_orbit>;
 
 public:
+  // Limits the memory used by orbits that are only calculated in case the next
+  // view needs them. Each iteration needs about 40 bytes, including its table.
+  static constexpr int max_spare_iterations = 1 << 23;
+
   // These don't depend on the type of the high-precision orbit
   using orbit_values = typename stored_type::values_type;
   using relative_orbit = perturbation_orbit<OrbitType, DeltaType, orbit_values>;
@@ -189,11 +195,19 @@ private:
         latest = std::move(reference);
       return;
     }
-    if (has_escaped(*latest))
+    // Copying an orbit that's already too long would also use too much memory
+    if (has_escaped(*latest) || latest->orbit.size() >= max_spare_iterations)
       return;
     auto longer = std::make_shared<reference_orbit>(*latest);
-    longer->orbit.extend(max_iterations * 2, next_radius, stop_thread);
-    if (!stop_thread)
+    longer->orbit.extend(
+        static_cast<int>(std::min<std::int64_t>(std::int64_t(max_iterations) * 2,
+                                                max_spare_iterations)),
+        next_radius, stop_thread);
+    // If it was cut short then the next view couldn't reuse it, so keep the
+    // orbit that we already have.
+    if (!stop_thread &&
+        (has_escaped(*longer) || longer->orbit.size() >= max_iterations ||
+         longer->orbit.is_period(next_radius)))
       latest = std::move(longer);
   }
 };

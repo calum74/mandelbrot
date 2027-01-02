@@ -3,6 +3,7 @@
 #include "bookmarks.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
+#include "numbers/high_precision_real.hpp"
 #include "orbit_manager.hpp"
 #include "rendering_sequence.hpp"
 
@@ -10,6 +11,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <thread>
 
@@ -96,6 +98,72 @@ void test_period() {
   assert(orbit.size() == expected.size());
   for (int i = 0; i < orbit.size(); ++i)
     assert(orbit[i] == expected[i]);
+}
+
+// Counts the iterations of the high-precision orbit
+struct counting_orbit
+    : mandelbrot::basic_orbit<std::complex<numbers::high_precision_real<256>>,
+                              mandelbrot::mandelbrot_calculation<2>> {
+  using basic_orbit::basic_orbit;
+  static inline std::atomic<int> total = 0;
+  static inline thread_local int this_thread = 0;
+
+  counting_orbit &operator++() {
+    basic_orbit::operator++();
+    ++total;
+    ++this_thread;
+    return *this;
+  }
+};
+
+// In this view, the reference orbit has a short period, but at a slightly
+// smaller radius it's extremely long. Calculating it in the background, for the
+// next view, used several GB so crashed on iOS.
+void test_spare_orbit_length() {
+  using LongManager = mandelbrot::orbit_manager<C, C, counting_orbit>;
+  constexpr int limit = LongManager::max_spare_iterations;
+  constexpr double radius = 1.166990674855722e-13;
+  numbers::high_precision_real<256> re, im;
+  const std::uint64_t re_parts[] = {12657984396880967608u, 6139911565129506924u,
+                                    8861362439149109787u, 16455604501732355147u},
+                      im_parts[] = {6041234729961931914u, 14465854031315085012u,
+                                    5666074577063078140u, 8406232203475391127u};
+  for (int i = 0; i < 4; ++i) {
+    re[i + 1] = re_parts[i];
+    im[i + 1] = im_parts[i];
+  }
+  const counting_orbit init{{-re, -im}};
+  std::atomic<bool> stop = false;
+
+  {
+    constexpr int max_iterations = 65862341;
+    LongManager manager;
+    counting_orbit::total = 0;
+    manager.new_view({}, {radius, 0}, init, max_iterations, stop);
+    manager.with_reference(
+        [](const auto &orbit, const C &) { assert(orbit.size() == 12484); });
+    while (counting_orbit::total < limit)
+      std::this_thread::sleep_for(1ms);
+    // Time to go past the limit, or to finish
+    std::this_thread::sleep_for(300ms);
+    std::cout << "Spare orbit: " << counting_orbit::total << " iterations\n";
+    assert(counting_orbit::total == limit);
+
+    // The spare orbit was too short, so mustn't replace the one that we have
+    counting_orbit::this_thread = 0;
+    manager.new_view({}, {radius, 0}, init, max_iterations, stop);
+    assert(counting_orbit::this_thread == 0);
+  }
+
+  {
+    // The orbit of the view itself is longer than the limit, so isn't extended
+    constexpr int max_iterations = limit + 1000;
+    LongManager manager;
+    counting_orbit::total = 0;
+    manager.new_view({}, {radius / 16, 0}, init, max_iterations, stop);
+    std::this_thread::sleep_for(300ms);
+    assert(counting_orbit::total == max_iterations);
+  }
 }
 
 // Zooms in and out, and compares each view with a new calculation. The period
@@ -262,6 +330,7 @@ int main() {
   test_views(true);
   test_views(false);
   test_period();
+  test_spare_orbit_length();
   test_zooms();
   test_cancelled_calculation();
   test_converging_orbits();
