@@ -725,6 +725,64 @@ void test_random_navigation() {
   wait_for([&] { return renderer.view.is_animating(); });
 }
 
+// Finds images with a whole minibrot in the middle
+class minibrot_listener : public fractals::view_listener {
+public:
+  const fractals::view_animation *view = nullptr;
+  std::atomic<int> images = 0, minibrots = 0, interrupted = 0;
+  bool was_minibrot = false;
+
+  void calculation_started(numbers::radius, int) override {}
+  void values_changed() override {}
+  void calculation_finished(const fractals::calculation_metrics &m) override {
+    if (!m.fully_evaluated) {
+      ++interrupted;
+      return;
+    }
+    const auto &image = view->calculated_values();
+    const int w = image.width(), h = image.height();
+    int solid = 0, solid_edge = 0;
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x)
+        if (image(x, y).value == 0) {
+          ++solid;
+          solid_edge += x == 0 || y == 0 || x == w - 1 || y == h - 1;
+        }
+    const bool minibrot = image(w / 2, h / 2).value == 0 && solid_edge == 0 &&
+                          solid > 0.03 * w * h;
+    // Ignore the whole set, which is where this starts
+    if (minibrot && !was_minibrot && images > 0)
+      ++minibrots;
+    was_minibrot = minibrot;
+    ++images;
+  }
+  void animation_finished(const fractals::calculation_metrics &) override {}
+};
+
+void test_navigating_to_minibrots() {
+  for (auto *fractal : {&mandelbrot_fractal, &mandelbrot3_fractal}) {
+    minibrot_listener listener;
+    fractals::AnimatedRenderer renderer(listener);
+    listener.view = &renderer.view;
+    renderer.resize(120, 90);
+    renderer.view.set_navigation_seed(1);
+    renderer.set_fractal(*fractal, true);
+    renderer.set_animation_speed(5ms, true);
+    renderer.auto_navigate();
+    const auto deadline = std::chrono::steady_clock::now() + 60s;
+    // More than one, so that it has also carried on afterwards
+    while (listener.minibrots < 2) {
+      assert(renderer.get_progress().animating);
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+    assert(listener.interrupted == 0);
+    std::cout << "Found 2 minibrots in " << listener.images << " images of "
+              << renderer.fractal_name() << std::endl;
+    renderer.cancel_animations();
+  }
+}
+
 int main() {
   test_scale_palette_during_calculation();
   test_iterations();
@@ -736,5 +794,6 @@ int main() {
   test_animate_to_current_position();
   test_zoom_limit();
   test_random_navigation();
+  test_navigating_to_minibrots();
   return 0;
 }

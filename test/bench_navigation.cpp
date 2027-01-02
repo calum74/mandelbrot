@@ -60,6 +60,7 @@ public:
 // What is really in a view, as proportions of the image
 struct contents {
   double solid = 0, noisy = 0, boundary = 0;
+  bool minibrot = false; // There is a whole one in the middle
 };
 
 contents examine(const fractals::fractal &fractal, fractals::view_coords coords,
@@ -67,13 +68,21 @@ contents examine(const fractals::fractal &fractal, fractals::view_coords coords,
   constexpr int w = 100, h = 80;
   std::atomic<bool> stop = false;
   auto calculation = fractal.create()->create(coords, w, h, stop);
-  std::atomic<int> next = 0, solid = 0, noisy = 0, boundary = 0;
+  std::atomic<int> next = 0, solid = 0, noisy = 0, boundary = 0,
+                   solid_edge = 0;
+  std::atomic<bool> solid_center = false;
   auto work = [&] {
     for (int i; (i = next++) < w * h;) {
       const auto p = calculation->calculate_slope(i % w, i / w);
       // The slope at the original resolution
       const double slope = std::hypot(p.dx, p.dy) * h / full_height;
       solid += p.value == 0;
+      if (p.value == 0) {
+        const int x = i % w, y = i / w;
+        solid_edge += x == 0 || y == 0 || x == w - 1 || y == h - 1;
+        if (x == w / 2 && y == h / 2)
+          solid_center = true;
+      }
       noisy += slope > 3;
       boundary += p.value == 0 || slope * full_height / h > 1;
     }
@@ -84,7 +93,8 @@ contents examine(const fractals::fractal &fractal, fractals::view_coords coords,
       threads.emplace_back(work);
   }
   constexpr double n = w * h;
-  return {solid / n, noisy / n, boundary / n};
+  return {solid / n, noisy / n, boundary / n,
+          solid_center && solid_edge == 0 && solid > 0.03 * n};
 }
 
 double percentile(std::vector<double> v, double p) {
@@ -145,7 +155,9 @@ void run(const std::string &name, const fractals::fractal &fractal,
   if (!stopped)
     steps.pop_back(); // Started by cancel_animations()
 
-  int iterations = 0, unfinished = 0, lost_void = 0, lost_solid = 0;
+  int iterations = 0, unfinished = 0, lost_void = 0, lost_solid = 0,
+      minibrots = 0;
+  bool was_minibrot = true; // Ignore one that we start from
   for (auto &s : steps)
     iterations = std::max(iterations, s.coords.max_iterations);
   std::vector<double> times, turns, noise;
@@ -160,6 +172,8 @@ void run(const std::string &name, const fractals::fractal &fractal,
     noise.push_back(c.noisy);
     lost_void += c.boundary < 0.001;
     lost_solid += c.solid > 0.9;
+    minibrots += c.minibrot && !was_minibrot;
+    was_minibrot = c.minibrot;
 
     // The fixed point of this zoom
     const auto p = steps[i - 1].coords.map_point(w, h, s.coords);
@@ -174,7 +188,8 @@ void run(const std::string &name, const fractals::fractal &fractal,
   std::cout << std::fixed << std::setprecision(2) << std::left << std::setw(26)
             << name.substr(name.rfind('/') + 1).substr(0, 25) << std::right
             << std::setw(5) << n << std::setw(6) << unfinished << std::setw(6)
-            << lost_void << std::setw(6) << lost_solid << std::setw(8)
+            << lost_void << std::setw(6) << lost_solid << std::setw(6)
+            << minibrots << std::setw(8)
             << percentile(noise, 0.5) << std::setw(8) << percentile(times, 0.5)
             << std::setw(8) << percentile(times, 1) << std::setw(8)
             << (first_r - last_r) / std::log(2.0) / elapsed << std::setw(8)
@@ -201,11 +216,12 @@ int main(int argc, char **argv) {
   const bool quality = argc > 7 && std::string(argv[7]) == "quality";
   const unsigned seed = argc > 8 ? std::atoi(argv[8]) : 1;
 
-  // Steps, those that weren't finished, those that are empty or solid, the median
+  // Steps, those that weren't finished, those that are empty or solid, how many
+  // times it arrived at a minibrot, the median
   // proportion of noisy pixels, the median and maximum time to calculate an image,
   // the speed (mean, 5% and 95%) in zooms per second, and how far the fixed point
   // moves between steps (median and maximum) relative to the height
-  std::cout << "                          steps unfin  void solid   noisy    time"
+  std::cout << "                          steps unfin  void solid minis   noisy    time"
                "     max   speed      5%     95%    turn     max  max iter\n";
   run("Initial", mandelbrot_fractal, nullptr, duration, w, h, step_duration,
       quality, seed);

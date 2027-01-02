@@ -2,6 +2,7 @@
 
 #pragma once
 #include "random_navigator.hpp"
+#include "rotational_center.hpp"
 #include "view.hpp"
 #include "view_listener.hpp"
 #include "fractal_calculation.hpp"
@@ -44,7 +45,8 @@ public:
 
   // Keeps zooming in on places that are chosen automatically, or aborts the current
   // animation. This only moves once each image has been calculated. It stops if
-  // there is nothing to look at, such as inside the set. See random_navigator.
+  // there is nothing to look at, such as inside the set. See random_navigator. Every
+  // so often, this goes to a minibrot, and carries on from there.
   void navigate_randomly();
 
   // Makes navigate_randomly() repeatable, except that it also depends on the time
@@ -69,6 +71,9 @@ public:
 
   void set_max_iterations(int);
   const view_pixmap &values() const;
+
+  // See view::calculated_values()
+  const view_pixmap &calculated_values() const;
 
   std::string get_fractal_name() const;
   std::string get_fractal_family() const;
@@ -150,11 +155,19 @@ private:
   random_navigator navigator;
   std::optional<finished_image> finished; // view.calculated_values(), if finished
   std::optional<destination> next_destination;
+  std::optional<minibrot> target_minibrot; // If we are on the way to one
   bool keep_speed = false; // False for the first step
   bool event = false; // There is something for animation_loop() to do
 
   std::chrono::duration<double> random_step_duration() const;
   void choose_destination(); // Requires navigation_mutex
+
+  // Decides whether to go to a minibrot. Call this from calculation_finished().
+  void look_for_minibrot();
+
+  // Finds a minibrot near the center of a view, unless that would be slow
+  std::optional<minibrot> find_minibrot_near(view_coords coords, double max_size,
+                                             int max_period);
   void continue_navigation(); // Requires mutex
   void forget_finished_image();
   void wake_animation_loop();

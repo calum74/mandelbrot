@@ -3,6 +3,9 @@
 #include "view_animation.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <tuple>
 
 using namespace std::literals::chrono_literals;
 
@@ -13,6 +16,38 @@ constexpr int initial_iterations = 500;
 // Random navigation is slower than other animations, because it's for watching
 // rather than for getting somewhere
 constexpr double random_slowdown = 2;
+
+// We have arrived at a minibrot when the radius is less than this, relative to its
+// size. All of it is visible at about 1.3, and each zoom is x2.
+constexpr double arrival_radius = 3;
+
+// Ignore minibrots that are already visible, relative to the radius
+constexpr double max_minibrot_size = 1 / 16.0;
+
+// Minibrots that need more iterations than this would be slow to find. Each one that we
+// visit multiplies the period of the next, so allow more when choosing where to go than
+// when comparing lots of places.
+constexpr int max_minibrot_period = 2000000, max_nearby_period = 50000;
+
+// The position of a minibrot isn't accurate enough after zooming in this far, so find
+// it again
+constexpr double refine_ratio = 1e-6;
+
+// Give up on the way to a minibrot if images take this much too long. The slowest images
+// are just before we arrive, so persevere.
+constexpr double max_lateness = 10;
+
+// How long to spend on finding minibrots near the next destination, as a proportion of
+// the time available for an image
+constexpr double search_time = 0.15;
+
+namespace {
+double zooms_until_arrival(const fractals::view_coords &coords,
+                           const fractals::minibrot &target) {
+  return ((coords.radius() / target.size).ln_r() - std::log(arrival_radius)) /
+         std::numbers::ln2;
+}
+} // namespace
 
 fractals::view_animation::view_animation(fractals::view_listener &listener)
     : listener(listener), navigator(std::random_device{}()) {
@@ -123,6 +158,11 @@ const fractals::view_pixmap &fractals::view_animation::values() const {
   return view.values;
 }
 
+const fractals::view_pixmap &
+fractals::view_animation::calculated_values() const {
+  return view.calculated_values();
+}
+
 bool fractals::view_animation::is_animating() const {
   return view.is_animating();
 }
@@ -155,7 +195,11 @@ void fractals::view_animation::calculation_finished(
     const calculation_metrics &metrics) {
   listener.calculation_finished(metrics);
 
-  quality_duration = 1s * metrics.seconds_per_point * width() * height();
+  quality_duration =
+      1s * metrics.seconds_per_point * view.calculated_values().size();
+
+  if (metrics.fully_evaluated && mode == animation::navigate_randomly)
+    look_for_minibrot();
 
   if (metrics.fully_evaluated) {
     std::lock_guard<std::mutex> lock(navigation_mutex);
@@ -355,6 +399,7 @@ void fractals::view_animation::navigate_randomly() {
     {
       std::lock_guard<std::mutex> lock(navigation_mutex);
       navigator.restart();
+      target_minibrot.reset();
       next_destination.reset();
       keep_speed = false;
       if (finished) {
@@ -380,14 +425,92 @@ fractals::view_animation::random_step_duration() const {
   return random_slowdown * animate_step_duration;
 }
 
+std::optional<fractals::minibrot>
+fractals::view_animation::find_minibrot_near(view_coords coords,
+                                             double max_size, int max_period) {
+  // Not limited by the iterations of the image, because deep minibrots need more
+  coords.max_iterations = max_period;
+  return find_minibrot(coords, view.get_fractal_power(), max_size,
+                       view.stop_requested());
+}
+
+void fractals::view_animation::look_for_minibrot() {
+  const auto coords = view.get_coords();
+  double distance;
+  std::optional<minibrot> previous;
+  {
+    std::lock_guard<std::mutex> lock(navigation_mutex);
+    distance = navigator.minibrot_distance();
+    previous = target_minibrot;
+  }
+  if (previous ? (coords.radius() / previous->coords.radius()).to_double() >
+                     refine_ratio
+               : distance == 0)
+    return;
+
+  // Don't keep the mutex during this, because it can be slow in deep views
+  const auto found =
+      find_minibrot_near(coords, previous ? 0.5 : max_minibrot_size,
+                         max_minibrot_period);
+  if (!found)
+    return;
+
+  if (previous) {
+    // It could have found another one. If so, try again after the next zoom.
+    if (found->period != previous->period)
+      return;
+  } else {
+    if (zooms_until_arrival(coords, *found) > distance)
+      return;
+  }
+  std::lock_guard<std::mutex> lock(navigation_mutex);
+  target_minibrot = found;
+}
+
 void fractals::view_animation::choose_destination() {
   // Leave some time to spare, because this is only an estimate. The fastest speed
   // is limited by the calculation, and shouldn't only choose trivial places.
   const double available =
       std::max(0.7 * random_step_duration().count(), 0.25);
-  next_destination = {finished->coords,
-                      navigator.next(view.calculated_values(),
-                                     finished->render_time, available)};
+  const auto &coords = finished->coords;
+
+  if (target_minibrot) {
+    const int w = view.calculated_values().width(),
+              h = view.calculated_values().height();
+    const auto p = coords.map_point(w, h, target_minibrot->coords);
+    const bool arrived =
+        (coords.radius() / target_minibrot->size).to_double() < arrival_radius;
+    // It could be out of view if something else has moved the view
+    const bool visible = p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h;
+    const bool late = finished->render_time > max_lateness * available;
+    if (!arrived && visible && !late) {
+      next_destination = {
+          coords, navigator.next_towards(view.calculated_values(), {p.x, p.y})};
+      return;
+    }
+    target_minibrot.reset();
+    navigator.restart();
+  }
+
+  const auto search_start = std::chrono::steady_clock::now();
+  auto distance_at =
+      [&](random_navigator::point p) -> std::optional<double> {
+    if (std::chrono::steady_clock::now() - search_start >
+        search_time * available * 1s)
+      return std::nullopt;
+    const auto &image = view.calculated_values();
+    auto place = coords;
+    std::tie(place.x, place.y) =
+        coords.map_point(image.width(), image.height(), p.x, p.y);
+    place.r = coords.r * 0.25;
+    const auto found = find_minibrot_near(place, max_minibrot_size, max_nearby_period);
+    if (!found)
+      return std::nullopt;
+    return zooms_until_arrival(coords, *found);
+  };
+  next_destination = {coords, navigator.next(view.calculated_values(),
+                                             finished->render_time, available,
+                                             distance_at)};
 }
 
 void fractals::view_animation::continue_navigation() {

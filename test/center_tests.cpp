@@ -14,6 +14,7 @@
 #include <iostream>
 #include <numbers>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace std::literals::chrono_literals;
@@ -214,10 +215,107 @@ void test_map_point() {
 }
 } // namespace
 
+void test_find_minibrot() {
+  std::atomic<bool> stop = false;
+  // The largest minibrot on the real axis, where c^3 + 2c^2 + c + 1 = 0
+  const fractals::view_coords antenna{-1.75, 0.01, 0.2, 1000};
+  auto m = fractals::find_minibrot(antenna, 2, 0.5, stop);
+  assert(m && m->period == 3);
+  const double size = m->size.to_double();
+  std::cout << "Period 3: size " << size << std::endl;
+  assert(size > 0.017 && size < 0.021);
+  auto expected = antenna;
+  expected.x = -1.7548776662466927 - size / 2;
+  expected.y = 0;
+  assert(distance(m->coords, expected) < 1e-3);
+
+  // Ignores large minibrots
+  m = fractals::find_minibrot(antenna, 2, 0.01, stop);
+  assert(!m || m->size.to_double() <= 0.01 * 0.2 * 1.0001);
+  assert(!fractals::find_minibrot(antenna, 0, 0.5, stop)); // Unsupported fractals
+  stop = true;
+  assert(!fractals::find_minibrot(antenna, 2, 0.5, stop));
+  stop = false;
+
+  for (auto &e : examples) {
+    if (e.iterations > 100000)
+      continue; // Slow
+    auto found = fractals::find_minibrot(get_coords(e), e.power, 0.5, stop);
+    assert(found);
+    const int period = found->period;
+    // Zoom in on it, and find it again before the position becomes inaccurate
+    auto coords = found->coords;
+    int zooms = 0;
+    for (; (coords.radius() / found->size).to_double() > 3; ++zooms) {
+      coords = coords.zoom(0.5);
+      if (zooms % 15 == 14) {
+        auto again = fractals::find_minibrot(coords, e.power, 0.5, stop);
+        if (again && again->period == period) {
+          assert(distance(coords, again->coords) < 0.01);
+          coords = again->coords;
+        }
+      }
+    }
+    // Now we can see all of it
+    coords.max_iterations = 20 * period;
+    constexpr int pixels = 41;
+    auto calculation = (e.power == 3 ? mandelbrot3_fractal : mandelbrot_fractal)
+                           .create()
+                           ->create(coords, pixels, pixels, stop);
+    int solid = 0, solid_edge = 0;
+    for (int y = 0; y < pixels; ++y)
+      for (int x = 0; x < pixels; ++x)
+        if (calculation->calculate(x, y) == 0) {
+          ++solid;
+          solid_edge += x == 0 || y == 0 || x == pixels - 1 || y == pixels - 1;
+        }
+    std::cout << e.name << ": minibrot of period " << period << " after " << zooms
+              << " zooms, solid pixels " << solid << std::endl;
+    assert(calculation->calculate(pixels / 2, pixels / 2) == 0);
+    assert(solid > 0.03 * pixels * pixels && solid < 0.5 * pixels * pixels);
+    assert(solid_edge == 0);
+  }
+}
+
+// Orbits that escape can look like tiny minibrots that don't exist
+void test_no_false_minibrots() {
+  std::atomic<bool> stop = false;
+  int probes = 0;
+  for (double x : {-0.77, -0.75, -0.73}) {
+    // Zoom in until a minibrot is visible, and look at its surroundings
+    auto m = fractals::find_minibrot({x, 0.1, 0.02, 20000}, 2, 1 / 16.0, stop);
+    for (int level = 0; level < 2 && m; ++level) {
+      auto coords = m->coords;
+      while ((coords.radius() / m->size).to_double() > 3)
+        coords = coords.zoom(0.5);
+      coords.max_iterations = 20000;
+      std::optional<fractals::minibrot> next;
+      for (int i = 0; i < 100; ++i) {
+        auto place = coords;
+        std::tie(place.x, place.y) =
+            coords.map_point(10, 10, i % 10 + 0.5, i / 10 + 0.5);
+        place.r = coords.r * 0.25;
+        auto found = fractals::find_minibrot(place, 2, 1 / 16.0, stop);
+        if (!found)
+          continue;
+        ++probes;
+        assert(found->size.ln_r() > -1000);
+        if (!next)
+          next = found;
+      }
+      m = next;
+    }
+  }
+  std::cout << "Sensible sizes of " << probes << " minibrots\n";
+  assert(probes > 100);
+}
+
 int main() {
   test_examples();
   test_not_found();
   test_map_point();
   test_view();
+  test_find_minibrot();
+  test_no_false_minibrots();
   return 0;
 }

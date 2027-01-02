@@ -146,6 +146,82 @@ void test_steering() {
   }
   assert(distance < 20);
 }
+
+// Asks for a minibrot after a while, and then for one at any distance
+void test_minibrot_distance() {
+  auto image = make_image([](int x, int) { return filament(x, width / 2, 100); });
+  for (int seed = 0; seed < 10; ++seed) {
+    random_navigator navigator(seed);
+    for (int journey = 0; journey < 2; ++journey) {
+      int steps = 0;
+      double last = 0;
+      for (; navigator.minibrot_distance() == 0; ++steps)
+        assert(navigator.next(image, 0.1, 1));
+      assert(steps >= 3 && steps <= 20);
+      assert(navigator.minibrot_distance() < 20); // Prefers a close one
+      for (int i = 0; i < 20; ++i) {
+        const double distance = navigator.minibrot_distance();
+        assert(distance > last);
+        last = distance;
+        navigator.next(image, 0.1, 1);
+      }
+      assert(last > 1000);
+      navigator.restart();
+      assert(navigator.minibrot_distance() == 0);
+    }
+  }
+}
+
+// Prefers places that are near to a minibrot
+void test_prefers_nearby_minibrots() {
+  auto image = make_image([](int x, int) {
+    return x < width / 2 ? filament(x, left, 100) : filament(x, width - left, 100);
+  });
+  for (bool near_left : {true, false})
+    for (int seed = 0; seed < seeds; ++seed) {
+      auto p = random_navigator(seed).next(
+          image, 0.1, 1,
+          [&](random_navigator::point q) -> std::optional<double> {
+            if (on_left(q) == near_left)
+              return 5;
+            return std::nullopt; // Assumes that it's far away
+          });
+      assert(p && on_left(*p) == near_left);
+    }
+}
+
+// A minibrot that's a very long way away isn't worse than not finding one
+void test_distant_minibrots() {
+  auto image = make_image([](int x, int) {
+    return x < width / 2 ? filament(x, left, 100) : filament(x, width - left, 100);
+  });
+  for (bool known_left : {true, false})
+    for (int seed = 0; seed < seeds; ++seed) {
+      random_navigator with(seed), without(seed);
+      auto p = with.next(image, 0.1, 1,
+                         [&](random_navigator::point q) -> std::optional<double> {
+                           if (on_left(q) == known_left)
+                             return 500;
+                           return std::nullopt;
+                         });
+      auto q = without.next(image, 0.1, 1);
+      assert(p && q && p->x == q->x && p->y == q->y);
+    }
+}
+
+void test_next_towards() {
+  const view_pixmap image(width, height, {0, 0});
+  random_navigator navigator(1);
+  double x = 3, y = height - 2; // Nearly at the corner
+  for (int i = 0; i < 20; ++i) {
+    auto p = navigator.next_towards(image, {x, y});
+    assert(p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height);
+    x = 2 * x - p.x;
+    y = 2 * y - p.y;
+    assert(x >= 0 && x <= width && y >= 0 && y <= height);
+  }
+  assert(std::hypot(x - width / 2.0, y - height / 2.0) < 1);
+}
 } // namespace
 
 int main() {
@@ -155,5 +231,9 @@ int main() {
   test_random();
   test_without_slopes();
   test_steering();
+  test_minibrot_distance();
+  test_prefers_nearby_minibrots();
+  test_distant_minibrots();
+  test_next_towards();
   return 0;
 }

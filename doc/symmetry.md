@@ -10,7 +10,8 @@ The approximations on this page are argued but not proved, so the code checks th
 result by calculating points.
 
 **Code:** `find_rotational_center()` in
-[rotational_center.cpp](../src/rotational_center.cpp).
+[rotational_center.cpp](../src/rotational_center.cpp). `find_minibrot()` finds the
+minibrot and its size without checking the symmetry, and is used by random navigation.
 
 ## Nuclei
 

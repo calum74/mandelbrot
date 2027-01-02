@@ -132,6 +132,10 @@ public:
   int height() const { return values.height(); }
   bool is_animating() const;
 
+  // Set when another thread is waiting for the calculation to stop. If a listener does
+  // something slow in calculation_finished(), then it must return soon after this.
+  std::atomic<bool> &stop_requested() { return stop_calculation; }
+
   // Whether the image on display came from a calculation that finished
   bool fully_calculated() const;
 

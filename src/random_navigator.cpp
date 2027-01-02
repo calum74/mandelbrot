@@ -22,6 +22,21 @@ constexpr double depth_growth = 1.25;
 
 constexpr int max_candidates = 150;
 
+// How many zooms there are between minibrots. They get further apart as we zoom in, but
+// are close together again next to a minibrot, so don't leave it too long.
+constexpr int min_steps = 5, max_steps = 9;
+
+constexpr int nearby_distance = 6; // This is as good as anything closer
+constexpr double distance_penalty = 1.0;
+
+// How many zooms it can take to get to a minibrot. Look for a close one first, but
+// there might not be any in deep views, so soon accept one at any distance. A long
+// dive to one point is better than never arriving.
+constexpr double initial_distance = 10, distance_growth = 1.5;
+
+// Assume that minibrots that we can't find are at least this far away
+constexpr double unknown_distance = 80;
+
 bool is_solid(const fractals::error_value<double> &p) { return p.value == 0; }
 
 // How much the depth changes between pixels
@@ -101,23 +116,40 @@ double get_score(const contents &c, double preferred_depth) {
 
 // To move a target towards the center, the fixed point of the zoom must be on the
 // other side of it. This halves the distance with each zoom, so that the direction
-// changes gradually. The limit means that we never see outside of the image.
+// changes gradually. The limit means that we never see outside of the image, and that
+// targets near the edge don't leave it.
 double steer(double target, double size) {
-  return size / 2 + std::clamp(1.5 * (target - size / 2), -0.45 * size,
-                               0.45 * size);
+  return std::clamp(size / 2 + 1.5 * (target - size / 2), 0.0, size);
 }
 } // namespace
 
-fractals::random_navigator::random_navigator(unsigned seed) : random(seed) {}
+fractals::random_navigator::random_navigator(unsigned seed) : random(seed) {
+  restart();
+}
 
 void fractals::random_navigator::restart() {
   previous_target.reset();
   preferred_depth = 0;
+  steps_until_minibrot =
+      std::uniform_int_distribution<int>(min_steps, max_steps)(random);
+}
+
+double fractals::random_navigator::minibrot_distance() const {
+  return steps_until_minibrot > 0
+             ? 0
+             : initial_distance * std::pow(distance_growth, -steps_until_minibrot);
+}
+
+point fractals::random_navigator::next_towards(const view_pixmap &image,
+                                               point target) {
+  return {steer(target.x, image.width()), steer(target.y, image.height())};
 }
 
 std::optional<point>
 fractals::random_navigator::next(const view_pixmap &image, double render_time,
-                                 double available_time) {
+                                 double available_time,
+                                 const std::function<std::optional<double>(point)>
+                                     &distance_at) {
   const int w = image.width(), h = image.height();
   if (w < 2 || h < 2)
     return std::nullopt;
@@ -169,8 +201,11 @@ fractals::random_navigator::next(const view_pixmap &image, double render_time,
     preferred_depth =
         std::min(preferred_depth, depth * available_time / render_time);
 
-  std::optional<point> best_target;
-  double best_score = 0;
+  struct candidate {
+    point target;
+    double score;
+  };
+  std::vector<candidate> choices;
   std::uniform_int_distribution<std::size_t> any(0, pixels->size() - 1);
   // The first choice decides what the whole journey looks like, so vary that more
   std::extreme_value_distribution<double> noise(0, previous_target ? 0.5 : 2);
@@ -192,13 +227,33 @@ fractals::random_navigator::next(const view_pixmap &image, double render_time,
       score -= 6 * std::hypot(x - previous_target->x, y - previous_target->y) / h;
 
     score += noise(random);
-    if (!best_target || score > best_score) {
-      best_target = {x, y};
-      best_score = score;
-    }
+    choices.push_back({{x, y}, score});
   }
 
-  const point fixed{steer(best_target->x, w), steer(best_target->y, h)};
-  previous_target = {2 * best_target->x - fixed.x, 2 * best_target->y - fixed.y};
+  // Measure the best ones first, because there might not be enough time for the rest
+  std::sort(choices.begin(), choices.end(),
+            [](const auto &a, const auto &b) { return a.score > b.score; });
+  if (distance_at) {
+    std::vector<std::optional<double>> distances;
+    double furthest = unknown_distance;
+    for (const auto &c : choices) {
+      distances.push_back(distance_at(c.target));
+      furthest = std::max(furthest, distances.back().value_or(0));
+    }
+    for (std::size_t i = 0; i < choices.size(); ++i)
+      choices[i].score -=
+          distance_penalty *
+          std::max(0.0, distances[i].value_or(furthest) - nearby_distance);
+  }
+  const point best_target =
+      std::max_element(choices.begin(), choices.end(),
+                       [](const auto &a, const auto &b) {
+                         return a.score < b.score;
+                       })
+          ->target;
+
+  --steps_until_minibrot;
+  const point fixed{steer(best_target.x, w), steer(best_target.y, h)};
+  previous_target = {2 * best_target.x - fixed.x, 2 * best_target.y - fixed.y};
   return fixed;
 }

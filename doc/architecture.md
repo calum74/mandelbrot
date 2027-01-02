@@ -64,7 +64,7 @@ new places, and are displayed until they have been calculated again. Each pixel 
 | [view_parameters.hpp](../include/view_parameters.hpp) | `view_parameters`, a bookmark: position, fractal and colours, as text |
 | [displayed_orbit.hpp](../include/displayed_orbit.hpp) | `calculate_orbit()`, for drawing the orbit of a point |
 | [shallow_clone.hpp](../include/shallow_clone.hpp) | `find_shallow_clone()`, see [shallow clones](shallow_clones.md) |
-| [rotational_center.hpp](../include/rotational_center.hpp) | `find_rotational_center()`, see [symmetry](symmetry.md) |
+| [rotational_center.hpp](../include/rotational_center.hpp) | `find_rotational_center()` and `find_minibrot()`, see [symmetry](symmetry.md) |
 
 ### Rendering
 

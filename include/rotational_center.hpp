@@ -1,4 +1,4 @@
-// Finds the center of a symmetrical view, see doc/symmetry.md.
+// Finds minibrots, and the center of a symmetrical view, see doc/symmetry.md.
 
 #pragma once
 #include "view_coords.hpp"
@@ -24,5 +24,27 @@ namespace fractals {
 std::optional<view_coords> find_rotational_center(const view_coords &coords,
                                                   int power,
                                                   std::atomic<bool> &stop);
+
+struct minibrot {
+  // The view that `find_minibrot()` was given, moved to the middle of the minibrot
+  view_coords coords;
+
+  // The size compared with the whole Mandelbrot set. For example, a radius of
+  // 2 * size shows all of the minibrot.
+  numbers::radius size;
+  int period;
+};
+
+/*
+  Finds a minibrot near the center of a view of z -> z^power + c, which can be much
+  too small to see. This is the one with the lowest period that it can find, which is
+  usually the largest.
+
+  `max_size` is relative to coords.r, and must be at most 0.5. Larger minibrots are
+  ignored. Returns nullopt if there isn't one, the power isn't supported (2-7), or
+  `stop` was set.
+*/
+std::optional<minibrot> find_minibrot(const view_coords &coords, int power,
+                                      double max_size, std::atomic<bool> &stop);
 
 } // namespace fractals

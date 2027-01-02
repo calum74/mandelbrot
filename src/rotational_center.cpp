@@ -1,5 +1,5 @@
 /*
-  Locates centers of rotational symmetry.
+  Locates minibrots, and centers of rotational symmetry.
 
   If the critical point z=0 returns close to 0 after p iterations, then nearby
   (at a distance d from the nucleus of the minibrot with period p)
@@ -89,6 +89,11 @@ template <int N> class symmetry_finder {
   std::atomic<bool> &stop;
 
 public:
+  struct result {
+    delta_type center; // Of symmetry, and roughly the middle of the minibrot
+    delta_type inverse_size; // s^(1-N), where s is the size of the minibrot
+  };
+
   symmetry_finder(const std::vector<orbit_type> &reference,
                   const delta_type &reference_end,
                   const delta_type &reference_deriv, real_type r,
@@ -97,13 +102,21 @@ public:
         reference_end(reference_end), reference_deriv(reference_deriv), r(r),
         stop(stop) {}
 
-  std::optional<delta_type> find() const {
-    auto center = find_center();
-    if (center && numbers::norm(*center) <= r * r) {
+  // Finds the minibrot, if it's in the view
+  std::optional<result> find_minibrot() const {
+    auto found = find_center();
+    if (found && numbers::norm(found->center) <= r * r)
+      return found;
+    return std::nullopt;
+  }
+
+  // Finds the minibrot, if its surroundings are symmetrical
+  std::optional<result> find_symmetry() const {
+    if (auto found = find_minibrot()) {
       const auto table = mandelbrot::bilinear_table::create<N>(reference);
       for (double radius : test_radii)
-        if (is_symmetrical(table, *center, r * real_type(radius)))
-          return center;
+        if (is_symmetrical(table, found->center, r * real_type(radius)))
+          return found;
     }
     return std::nullopt;
   }
@@ -111,7 +124,7 @@ public:
 private:
   // Finds the nucleus of the minibrot by solving z_period = 0 using Newton's
   // method, and returns the center of symmetry around it.
-  std::optional<delta_type> find_center() const {
+  std::optional<result> find_center() const {
     if (numbers::norm(reference_deriv) == real_type(0))
       return std::nullopt;
     // The first step is from the reference orbit, which is already known
@@ -120,6 +133,10 @@ private:
       delta_type epsilon{0, 0}, dz{0, 0}, A{1, 0};
       for (int i = 0; i < period; ++i) {
         delta_type z = to_delta(reference[i]) + epsilon;
+        // Escaped a while ago. The corrections would be tiny, and look like a
+        // solution. Stop before the exponent overflows.
+        if (numbers::norm(z) > real_type(1e100))
+          return std::nullopt;
         if (i > 0)
           A = normalize(A * (real_type(N) * numbers::pow<N - 1>(z)));
         dz = step_derivative<N>(z, dz);
@@ -137,15 +154,19 @@ private:
 
       if (numbers::norm(c) > real_type(4) * r * r)
         return std::nullopt; // Diverged
-      if (numbers::norm(correction) <= real_type(1e-24) * r * r)
+      if (numbers::norm(correction) <= real_type(1e-24) * r * r) {
+        // It isn't a solution if the orbit has just escaped
+        if (numbers::norm(reference_end + epsilon) > real_type(16))
+          return std::nullopt;
         return center_of_symmetry(c, dz, A);
+      }
     }
     return std::nullopt;
   }
 
-  std::optional<delta_type> center_of_symmetry(const delta_type &nucleus,
-                                               const delta_type &dz,
-                                               const delta_type &A) const {
+  std::optional<result> center_of_symmetry(const delta_type &nucleus,
+                                           const delta_type &dz,
+                                           const delta_type &A) const {
     // The size of the minibrot is s, where s^(N-1) = 1/(A.dz^(N-1))
     delta_type inverse_size = normalize(A * numbers::pow<N - 1>(dz));
 
@@ -158,9 +179,10 @@ private:
       return std::nullopt;
 
     if constexpr (N == 2)
-      return normalize(nucleus - delta_type{0.5, 0} / inverse_size);
+      return result{normalize(nucleus - delta_type{0.5, 0} / inverse_size),
+                    inverse_size};
     else
-      return nucleus;
+      return result{nucleus, inverse_size};
   }
 
   // Tests whether there is a rotational symmetry at a given distance
@@ -254,9 +276,11 @@ private:
   }
 };
 
-template <int N, int Precision>
-std::optional<view_coords> find_center(const view_coords &coords,
-                                       std::atomic<bool> &stop) {
+// Calls fn(finder, period) for each period that could have a minibrot in the view,
+// which returns an optional value. Returns the first one that isn't empty.
+template <int N, int Precision, typename Fn>
+auto search(const view_coords &coords, std::atomic<bool> &stop, Fn fn)
+    -> decltype(fn(std::declval<const symmetry_finder<N> &>(), 0)) {
   using high_precision_real = numbers::high_precision_real<Precision>;
   using high_precision_type = std::complex<high_precision_real>;
 
@@ -294,20 +318,20 @@ std::optional<view_coords> find_center(const view_coords &coords,
     // The view is mapped to a disc of radius r.dz around z. If that contains 0
     // then we expect to find a minibrot with a period of n
     if (numbers::norm(high_z) < r * r * numbers::norm(dz)) {
-      if (auto center =
-              symmetry_finder<N>(reference, high_z, dz, r, stop).find()) {
-        auto result = coords;
-        result.x += numbers::number_cast<view_coords::value_type>(
-            center->real());
-        result.y += numbers::number_cast<view_coords::value_type>(
-            center->imag());
+      if (auto result =
+              fn(symmetry_finder<N>(reference, high_z, dz, r, stop), n))
         return result;
-      }
       if (++candidates == max_candidates)
         break;
     }
   }
   return std::nullopt;
+}
+
+view_coords move(view_coords coords, const delta_type &delta) {
+  coords.x += numbers::number_cast<view_coords::value_type>(delta.real());
+  coords.y += numbers::number_cast<view_coords::value_type>(delta.imag());
+  return coords;
 }
 
 } // namespace
@@ -316,6 +340,34 @@ std::optional<fractals::view_coords>
 fractals::find_rotational_center(const view_coords &coords, int power,
                                  std::atomic<bool> &stop) {
   return select_precision(coords, power, [&]<int N, int Precision>() {
-    return find_center<N, Precision>(coords, stop);
+    return search<N, Precision>(
+        coords, stop,
+        [&](const auto &finder, int) -> std::optional<view_coords> {
+          if (auto found = finder.find_symmetry())
+            return move(coords, found->center);
+          return std::nullopt;
+        });
+  });
+}
+
+std::optional<fractals::minibrot>
+fractals::find_minibrot(const view_coords &coords, int power, double max_size,
+                        std::atomic<bool> &stop) {
+  return select_precision(coords, power, [&]<int N, int Precision>() {
+    return search<N, Precision>(
+        coords, stop,
+        [&](const auto &finder, int period) -> std::optional<minibrot> {
+          auto found = finder.find_minibrot();
+          if (!found)
+            return std::nullopt;
+          const double ln_size = -0.5 / (N - 1) *
+                                 log(normalize(
+                                     numbers::norm(found->inverse_size)));
+          if (ln_size > coords.radius().ln_r() + std::log(max_size))
+            return std::nullopt;
+          return minibrot{move(coords, found->center),
+                          {ln_size, numbers::radius::from_ln{}},
+                          period};
+        });
   });
 }
