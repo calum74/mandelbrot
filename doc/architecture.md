@@ -65,6 +65,7 @@ new places, and are displayed until they have been calculated again. Each pixel 
 | [displayed_orbit.hpp](../include/displayed_orbit.hpp) | `calculate_orbit()`, for drawing the orbit of a point |
 | [shallow_clone.hpp](../include/shallow_clone.hpp) | `find_shallow_clone()`, see [shallow clones](shallow_clones.md) |
 | [rotational_center.hpp](../include/rotational_center.hpp) | `find_rotational_center()` and `find_minibrot()`, see [symmetry](symmetry.md) |
+| [reference_orbit.hpp](../include/reference_orbit.hpp) | `reference_orbit`, from an image, which makes those functions faster |
 
 ### Rendering
 
@@ -144,7 +145,9 @@ Rules inside the library:
   it's set. The result is then incomplete, and must not be used. To change anything that
   a calculation uses, stop it first.
 - `view::mutex` protects the metrics and the image on display. It can be held for a
-  long time while copying an image, so `get_progress()` uses atomics instead.
+  long time while copying an image, so `get_progress()` uses atomics instead, and
+  `get_reference_orbit()` has its own mutex. A `reference_orbit` never changes, so
+  doesn't need protecting.
 - `view_animation` has a mutex for its current mode and for moving the view, another for
   its destination that the listener can also use, and `AnimatedRenderer` has one for
   its colours.

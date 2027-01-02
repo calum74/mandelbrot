@@ -116,6 +116,11 @@ public:
   // during view_listener::calculation_finished(), or if nothing is being calculated.
   const view_pixmap &calculated_values() const;
 
+  // The reference orbit of the image that's being calculated, or was calculated last.
+  // Null if it isn't ready yet, if the view has changed since, or if the fractal
+  // doesn't have one. Can be called from any thread.
+  std::shared_ptr<const reference_orbit> get_reference_orbit() const;
+
   // Can be called from any thread at any time, and does not block
   calculation_progress get_progress() const;
 
@@ -143,6 +148,11 @@ private:
   std::shared_ptr<fractal_calculation> calculation;
   std::shared_ptr<fractal_calculation_factory> fractal;
   view_listener *listener;
+
+  // This has its own mutex because `mutex` can be held for a long time
+  mutable std::mutex reference_mutex;
+  std::shared_ptr<const reference_orbit> reference;
+  void set_reference_orbit(std::shared_ptr<const reference_orbit>);
 
   view_coords calculation_coords; // What we're currently calculating
 

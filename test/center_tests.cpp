@@ -1,5 +1,6 @@
 // Tests finding the center of rotational symmetry.
 
+#include "../src/mandelbrot_reference.hpp"
 #include "circle.hpp"
 #include "fractal_calculation.hpp"
 #include "mandelbrot.hpp"
@@ -15,6 +16,7 @@
 #include <numbers>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace std::literals::chrono_literals;
@@ -310,7 +312,170 @@ void test_no_false_minibrots() {
   assert(probes > 100);
 }
 
+using reference_ptr = std::shared_ptr<const fractals::reference_orbit>;
+
+// A copy of a reference with the wrong position, to find out whether it's used. If so,
+// then the results move by `shift`, which is relative to the radius.
+template <int N>
+reference_ptr make_wrong(const reference_ptr &reference, double shift) {
+  using type = fractals::mandelbrot_reference_orbit<N>;
+  auto &r = dynamic_cast<const type &>(*reference);
+  auto position = r.position;
+  position += typename type::delta_type{
+      numbers::number_cast<typename type::real_type>(r.coords.r) *
+          typename type::real_type(shift),
+      typename type::real_type(0)};
+  return std::make_shared<type>(r.coords, r.values, position, r.radius,
+                                r.complete);
+}
+
+reference_ptr make_wrong(const reference_ptr &reference, double shift) {
+  return reference->power == 3 ? make_wrong<3>(reference, shift)
+                               : make_wrong<2>(reference, shift);
+}
+
+bool is_complete(const reference_ptr &reference) {
+  if (reference->power == 3)
+    return dynamic_cast<const fractals::mandelbrot_reference_orbit<3> &>(
+               *reference).complete;
+  return dynamic_cast<const fractals::mandelbrot_reference_orbit<2> &>(
+             *reference).complete;
+}
+
+// Searching with a reference gives the same results as without one. Returns whether
+// each function found something.
+std::pair<bool, bool> compare(const fractals::view_coords &coords, int power,
+                              const reference_ptr &reference) {
+  std::atomic<bool> stop = false;
+  const auto center = fractals::find_rotational_center(coords, power, stop);
+  const auto center2 =
+      fractals::find_rotational_center(coords, power, stop, reference);
+  assert(center.has_value() == center2.has_value());
+  if (center) {
+    assert(distance(*center, *center2) < 1e-6);
+    assert(center2->r == coords.r);
+  }
+  const auto m = fractals::find_minibrot(coords, power, 1 / 16.0, stop);
+  const auto m2 =
+      fractals::find_minibrot(coords, power, 1 / 16.0, stop, reference);
+  assert(m.has_value() == m2.has_value());
+  if (m) {
+    assert(m->period == m2->period);
+    assert(std::abs(m->size.ln_r() - m2->size.ln_r()) < 1e-6);
+    assert(distance(m->coords, m2->coords) < 1e-6);
+  }
+  return {center.has_value(), m.has_value()};
+}
+
+void test_reference() {
+  std::atomic<bool> stop = false;
+  for (auto &e : examples) {
+    const auto coords = get_coords(e);
+    const auto &fractal = e.power == 3 ? mandelbrot3_fractal : mandelbrot_fractal;
+    const auto factory = fractal.create();
+    const auto expected = find(coords, e.power);
+
+    // The reference isn't at the center of the view if the size is odd
+    for (int size : {100, 7}) {
+      const auto reference =
+          factory->create(coords, size, size + 1, stop)->get_reference_orbit();
+      assert(reference && reference->power == e.power);
+      assert(is_complete(reference));
+      assert(compare(coords, e.power, reference) == std::pair(true, true));
+
+      // It really is used
+      const auto moved = fractals::find_rotational_center(
+          coords, e.power, stop, make_wrong(reference, 0.1));
+      assert(moved && std::abs(distance(*expected, *moved) - 0.1) < 1e-3);
+    }
+
+    // Small parts of the image
+    const auto reference =
+        factory->create(coords, 100, 100, stop)->get_reference_orbit();
+    int found = 0;
+    for (int i = 0; i < 9; ++i) {
+      auto place = coords;
+      std::tie(place.x, place.y) =
+          coords.map_point(100, 100, 20 + 30 * (i % 3), 20 + 30 * (i / 3));
+      place.r = coords.r * 0.25;
+      // Navigation uses more iterations than the image
+      place.max_iterations = std::max(coords.max_iterations, 50000);
+      found += compare(place, e.power, reference).second;
+    }
+    std::cout << e.name << ": found " << found << " of 9 places" << std::endl;
+    assert(found > 0);
+
+    // An image that reuses the previous reference, which isn't at its center
+    const auto scrolled = coords.scroll(100, 100, 10, 5);
+    compare(scrolled, e.power,
+            factory->create(scrolled, 100, 100, stop)->get_reference_orbit());
+
+    // Unsuitable references are ignored, so it doesn't matter that they're wrong
+    const auto wrong = make_wrong(reference, 0.1);
+    for (auto &other : {coords.zoom(2), coords.zoom(1.0 / 32),
+                        coords.scroll(100, 100, 150, 0)})
+      compare(other, e.power, wrong);
+    compare(coords, 5 - e.power, wrong);
+
+    // The reference is shorter than the period, so has to be replaced
+    const int period = fractals::find_minibrot(coords, e.power, 0.5, stop)->period;
+    auto shorter = coords;
+    shorter.max_iterations = period / 2;
+    const auto short_reference =
+        fractal.create()->create(shorter, 100, 100, stop)->get_reference_orbit();
+    assert(short_reference && !is_complete(short_reference));
+    assert(compare(coords, e.power, short_reference) == std::pair(true, true));
+
+    // Cancelled, so the calculation still has the orbit of another view
+    stop = true;
+    assert(!factory->create(scrolled, 100, 100, stop)->get_reference_orbit());
+    assert(!fractals::find_rotational_center(coords, e.power, stop, reference));
+    stop = false;
+  }
+
+  // Nothing to find, or no reference
+  const auto factory = mandelbrot_fractal.create();
+  for (fractals::view_coords coords :
+       {fractals::view_coords{1.0, 1.0, 1e-12, 500},
+        fractals::view_coords{0.05, 0.05, 1e-12, 500}}) {
+    const auto reference = factory->create(coords, 100, 100, stop)->get_reference_orbit();
+    assert(reference);
+    assert(compare(coords, 2, reference) == std::pair(false, false));
+  }
+  const auto initial = factory->initial_coords();
+  assert(!factory->create(initial, 100, 100, stop)->get_reference_orbit());
+  assert(!circle_fractal.create()
+              ->create(initial, 100, 100, stop)
+              ->get_reference_orbit());
+}
+
+// The reference is available once the image has been calculated
+void test_view_reference() {
+  test_listener listener;
+  fractals::view_animation view(listener);
+  view.set_size(64, 32);
+  view.set_fractal(mandelbrot_fractal, true, false);
+  assert(!view.get_reference_orbit());
+
+  const auto coords = get_coords(examples[1]);
+  view.set_coords(coords, true);
+  const auto deadline = std::chrono::steady_clock::now() + 20s;
+  reference_ptr reference;
+  while (!(reference = view.get_reference_orbit())) {
+    assert(std::chrono::steady_clock::now() < deadline);
+    std::this_thread::sleep_for(1ms);
+  }
+  assert(reference->coords.same_view(coords));
+  compare(coords, 2, reference);
+
+  view.set_coords(coords.zoom(0.5), false);
+  assert(!view.get_reference_orbit());
+  compare(coords, 2, reference); // Ours is still valid
+}
+
 int main() {
+  test_reference();
+  test_view_reference();
   test_examples();
   test_not_found();
   test_map_point();

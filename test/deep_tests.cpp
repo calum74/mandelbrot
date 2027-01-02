@@ -130,6 +130,18 @@ void test_center(const view_coords &coords) {
   std::cout << "  at " << p.x << "," << p.y << std::endl;
   assert(p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
   assert(p.x != 50 || p.y != 50);
+
+  // Much faster if there is already an image
+  const auto calculation = mandelbrot_fractal.create()->create(coords, 100, 100, stop);
+  const auto reference = calculation->get_reference_orbit();
+  assert(reference);
+  start = clock_type::now();
+  const auto center2 = fractals::find_rotational_center(coords, 2, stop, reference);
+  std::cout << "Center using a reference orbit: " << seconds_since(start)
+            << " seconds" << std::endl;
+  assert(center2);
+  const auto p2 = coords.map_point(100, 100, *center2);
+  assert(std::abs(p.x - p2.x) < 1e-6 && std::abs(p.y - p2.y) < 1e-6);
 }
 
 view_coords get_coords(const char *x, const char *y, const char *r,

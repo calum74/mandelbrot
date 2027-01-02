@@ -6,11 +6,13 @@
 
 #pragma once
 #include "fractal.hpp"
+#include "reference_orbit.hpp"
 #include "view_coords.hpp"
 
 #include <atomic>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -82,6 +84,12 @@ public:
   // calculating a reference orbit. Returns early if `stop` is set.
   virtual void initialize(const view_coords &c, int w, int h,
                           std::atomic<bool> &stop) = 0;
+
+  // The reference orbit of the current image, or null if there isn't one that other
+  // algorithms can use. Must not be called at the same time as `initialize()`.
+  virtual std::shared_ptr<const reference_orbit> get_reference_orbit() const {
+    return nullptr;
+  }
 
   // Moves all points by a fraction of a pixel, until the next call to
   // `initialize()`. Must not be called while calculating points. The tests use this

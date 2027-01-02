@@ -163,6 +163,11 @@ fractals::view_animation::calculated_values() const {
   return view.calculated_values();
 }
 
+std::shared_ptr<const fractals::reference_orbit>
+fractals::view_animation::get_reference_orbit() const {
+  return view.get_reference_orbit();
+}
+
 bool fractals::view_animation::is_animating() const {
   return view.is_animating();
 }
@@ -431,7 +436,7 @@ fractals::view_animation::find_minibrot_near(view_coords coords,
   // Not limited by the iterations of the image, because deep minibrots need more
   coords.max_iterations = max_period;
   return find_minibrot(coords, view.get_fractal_power(), max_size,
-                       view.stop_requested());
+                       view.stop_requested(), view.get_reference_orbit());
 }
 
 void fractals::view_animation::look_for_minibrot() {

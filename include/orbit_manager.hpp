@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <optional>
 
 namespace mandelbrot {
 
@@ -51,6 +52,14 @@ public:
   using orbit_values = typename stored_type::values_type;
   using relative_orbit = perturbation_orbit<OrbitType, DeltaType, orbit_values>;
 
+  // A reference orbit that can be used after the view has changed
+  struct shared_reference {
+    std::shared_ptr<const orbit_values> values; // Never changes
+    DeltaType delta;    // Relative to the center of the view
+    radius_type radius; // The distance to the corner of the view
+    bool complete;      // It escaped or ended at its period
+  };
+
   // Changes the view, reusing the current reference orbit if possible, which is
   // fast. `delta` is the distance from the previous center, `max_delta` is the
   // position of the corner of the view, and `init` is the orbit of its center.
@@ -59,6 +68,7 @@ public:
                 const HighPrecisionReferenceOrbit &init, int max_iterations,
                 std::atomic<bool> &stop) {
     stop_orbits_thread();
+    shared.reset();
 
     if (latest)
       latest->delta = latest->delta - delta;
@@ -88,12 +98,24 @@ public:
     in_use = {latest};
     current = latest.get();
 
+    // Do this before starting the thread, which changes `latest`. Copy `delta` because
+    // the next view changes it.
+    shared = {std::shared_ptr<const orbit_values>(latest, &latest->orbit),
+              latest->delta, radius,
+              has_escaped(*latest) || latest->orbit.is_period(radius)};
+
     orbits_thread = std::async([this, init, max_iterations, radius, reuse] {
       update_orbits(init, max_iterations, radius, reuse);
     });
   }
 
   ~orbit_manager() { stop_orbits_thread(); }
+
+  // The reference orbit that the current view started with, or nothing if new_view()
+  // was stopped. Must not be called at the same time as new_view().
+  const std::optional<shared_reference> &get_shared_reference() const {
+    return shared;
+  }
 
   // Returns the orbit for the point `delta` (relative to the center).
   // Threadsafe.
@@ -120,6 +142,8 @@ private:
 
   // All of the reference orbits that lookup() has returned for this view
   std::vector<reference_ptr> in_use;
+
+  std::optional<shared_reference> shared;
 
   std::atomic<bool> stop_thread = false;
   std::future<void> orbits_thread;

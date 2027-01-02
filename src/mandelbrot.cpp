@@ -2,6 +2,7 @@
 
 #include "mandelbrot.hpp"
 #include "generate_fractal.hpp"
+#include "mandelbrot_reference.hpp"
 #include "orbit.hpp"
 #include "orbit_manager.hpp"
 #include "orbit_tree.hpp"
@@ -29,6 +30,7 @@ public:
   void initialize(const view_coords &c, int w, int h,
                   std::atomic<bool> &stop) override {
 
+    shared_reference.reset();
     max_iterations = c.max_iterations;
     points_calculated = total_iterations = skipped_iterations = 0;
 
@@ -61,6 +63,12 @@ public:
     orbits.new_view(
         delta, DeltaType{DeltaReal(0.5) * bounds.x, DeltaReal(0.5) * bounds.y},
         init, max_iterations, stop);
+    share_reference(c);
+  }
+
+  std::shared_ptr<const fractals::reference_orbit>
+  get_reference_orbit() const override {
+    return shared_reference;
   }
 
   // Are the given coordinates valid. Use this to select a different
@@ -144,6 +152,24 @@ public:
   }
 
 private:
+  void share_reference(const view_coords &c) {
+    // The position of a double isn't accurate enough
+    if constexpr (!std::is_same_v<HighPrecisionReal, double>) {
+      if (const auto &reference = orbits.get_shared_reference()) {
+        using shared_type = fractals::mandelbrot_reference_orbit<power>;
+        // `center` isn't exactly the center of the view, see initialize()
+        const auto offset = numbers::number_cast<DeltaType>(
+            center - HighPrecisionType{numbers::number_cast<HighPrecisionReal>(c.x),
+                                       numbers::number_cast<HighPrecisionReal>(c.y)});
+        shared_reference = std::make_shared<shared_type>(
+            c, reference->values,
+            numbers::number_cast<typename shared_type::delta_type>(
+                reference->delta + offset),
+            reference->radius, reference->complete);
+      }
+    }
+  }
+
   // Calls on_escape(z, log|z|) if the point isn't in the set
   template <typename Derivative, typename Fn>
   double calculate(int x, int y, Derivative &derivative, Fn on_escape) const {
@@ -210,6 +236,9 @@ private:
   // iterations.
   mandelbrot::orbit_manager<LowPrecisionType, DeltaType, reference_orbit_type>
       orbits;
+
+  // See get_reference_orbit()
+  std::shared_ptr<const fractals::reference_orbit> shared_reference;
 };
 
 // Configure a Mandelbrot set fractal based on its power and precision.

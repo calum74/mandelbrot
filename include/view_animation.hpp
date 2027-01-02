@@ -75,6 +75,9 @@ public:
   // See view::calculated_values()
   const view_pixmap &calculated_values() const;
 
+  // See view::get_reference_orbit()
+  std::shared_ptr<const reference_orbit> get_reference_orbit() const;
+
   std::string get_fractal_name() const;
   std::string get_fractal_family() const;
 

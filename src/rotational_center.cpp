@@ -21,12 +21,14 @@
 #include "rotational_center.hpp"
 #include "bilinear_table.hpp"
 #include "mandelbrot_calculation.hpp"
+#include "mandelbrot_reference.hpp"
 #include "orbit.hpp"
 #include "select_precision.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -276,56 +278,146 @@ private:
   }
 };
 
-// Calls fn(finder, period) for each period that could have a minibrot in the view,
-// which returns an optional value. Returns the first one that isn't empty.
-template <int N, int Precision, typename Fn>
-auto search(const view_coords &coords, std::atomic<bool> &stop, Fn fn)
-    -> decltype(fn(std::declval<const symmetry_finder<N> &>(), 0)) {
-  using high_precision_real = numbers::high_precision_real<Precision>;
-  using high_precision_type = std::complex<high_precision_real>;
-
-  const auto r = numbers::number_cast<real_type>(coords.r);
-  mandelbrot::basic_orbit<high_precision_type,
+// The orbit of the center of a view, calculated using high precision
+template <int N, int Precision> class high_precision_orbit {
+  using real = numbers::high_precision_real<Precision>;
+  mandelbrot::basic_orbit<std::complex<real>,
                           mandelbrot::mandelbrot_calculation<N>>
-      orbit(high_precision_type{high_precision_real{coords.x},
-                                high_precision_real{coords.y}});
+      orbit;
 
-  // Only as precise as the view needs, because this is slow in deep views. The
-  // extra bits are the same as for the reference orbits of images.
-  constexpr int extra_bits = 100;
-  orbit.set_precision(extra_bits - normalize(r).exponent());
+public:
+  explicit high_precision_orbit(const view_coords &coords)
+      : orbit({real{coords.x}, real{coords.y}}) {
+    // Only as precise as the view needs, because this is slow in deep views. The
+    // extra bits are the same as for the reference orbits of images.
+    constexpr int extra_bits = 100;
+    const auto r = normalize(numbers::number_cast<real_type>(coords.r));
+    orbit.set_precision(extra_bits - r.exponent());
+  }
 
-  std::vector<orbit_type> reference{{0, 0}};
-  delta_type dz{0, 0};
-  int candidates = 0;
+  static constexpr bool at_end() { return false; }
 
-  for (int n = 1; n <= coords.max_iterations && !stop; ++n) {
-    dz = step_derivative<N>(to_delta(reference.back()), dz);
+  // Advances by one iteration, where `dz` is the derivative after that
+  delta_type next(const delta_type &dz) {
     // An error in z has the same effect as moving c by error/dz, so z needs fewer
     // bits as dz increases
     orbit.reduce_precision(std::max({0, int(normalize(dz.real()).exponent()),
                                      int(normalize(dz.imag()).exponent())}));
     ++orbit;
-
-    // This can be too small for a double
-    delta_type high_z{numbers::number_cast<real_type>((*orbit).real()),
-                      numbers::number_cast<real_type>((*orbit).imag())};
-    reference.push_back(to_double(high_z));
-
-    if (mandelbrot::escaped(reference.back()))
-      break;
-
-    // The view is mapped to a disc of radius r.dz around z. If that contains 0
-    // then we expect to find a minibrot with a period of n
-    if (numbers::norm(high_z) < r * r * numbers::norm(dz)) {
-      if (auto result =
-              fn(symmetry_finder<N>(reference, high_z, dz, r, stop), n))
-        return result;
-      if (++candidates == max_candidates)
-        break;
-    }
+    return {numbers::number_cast<real_type>((*orbit).real()),
+            numbers::number_cast<real_type>((*orbit).imag())};
   }
-  return std::nullopt;
+};
+
+// The same, but relative to the reference orbit of an image, which is much faster
+template <int N> class low_precision_orbit {
+  using reference_type = fractals::mandelbrot_reference_orbit<N>;
+  const reference_type &reference;
+  mandelbrot::perturbation_orbit<orbit_type, delta_type,
+                                 typename reference_type::values_type>
+      orbit;
+
+  low_precision_orbit(const reference_type &reference, const delta_type &delta)
+      : reference(reference), orbit(*reference.values, delta) {}
+
+public:
+  // Returns nothing if the reference isn't suitable for the view
+  static std::optional<low_precision_orbit>
+  create(const view_coords &coords, const fractals::reference_orbit *base) {
+    auto *reference = dynamic_cast<const reference_type *>(base);
+    if (!reference || reference->values->size() < 2)
+      return std::nullopt;
+
+    // The reference stops when it's as close to 0 as the size of its image. It's then
+    // too inaccurate for views that are outside of the image, or are much smaller.
+    constexpr double min_ratio = 1.0 / 16;
+    const auto r = numbers::number_cast<real_type>(coords.r),
+               image_r = numbers::number_cast<real_type>(reference->coords.r);
+    const delta_type offset = normalize(delta_type{
+        numbers::number_cast<real_type>(coords.x - reference->coords.x),
+        numbers::number_cast<real_type>(coords.y - reference->coords.y)});
+    if (r > image_r || r < image_r * real_type(min_ratio) ||
+        numbers::norm(offset) > reference->radius * reference->radius)
+      return std::nullopt;
+    return low_precision_orbit{*reference,
+                               normalize(offset - reference->position)};
+  }
+
+  // Whether next() would go past the end of a reference that isn't complete
+  bool at_end() const {
+    return !reference.complete &&
+           orbit.reference_iteration() + 2 >= int(reference.values->size());
+  }
+
+  delta_type next(const delta_type &) {
+    ++orbit;
+    return normalize(orbit.small_value());
+  }
+};
+
+// Calls fn(finder, period) for each period that could have a minibrot in the view,
+// which returns an optional value. Returns the first one that isn't empty.
+template <int N, typename Fn> class minibrot_search {
+public:
+  using result_type = std::invoke_result_t<Fn, const symmetry_finder<N> &, int>;
+
+  minibrot_search(const view_coords &coords, std::atomic<bool> &stop, Fn fn)
+      : r(numbers::number_cast<real_type>(coords.r)),
+        max_iterations(coords.max_iterations), stop(stop), fn(fn) {}
+
+  // `orbit` is the orbit of the center of the view. If it ends too soon then
+  // finished() is false, and calling this again with another one carries on from there.
+  template <typename Orbit> result_type run(Orbit orbit) {
+    std::vector<orbit_type> reference{{0, 0}};
+    delta_type dz{0, 0};
+    done = true;
+
+    for (int n = 1; n <= max_iterations && !stop; ++n) {
+      if (orbit.at_end()) {
+        done = false;
+        break;
+      }
+      dz = step_derivative<N>(to_delta(reference.back()), dz);
+      const delta_type z = orbit.next(dz); // Can be too small for a double
+      reference.push_back(to_double(z));
+
+      if (mandelbrot::escaped(reference.back()))
+        break;
+
+      // The view is mapped to a disc of radius r.dz around z. If that contains 0
+      // then we expect to find a minibrot with a period of n
+      if (n > last_candidate && numbers::norm(z) < r * r * numbers::norm(dz)) {
+        last_candidate = n;
+        if (auto result = fn(symmetry_finder<N>(reference, z, dz, r, stop), n))
+          return result;
+        if (++candidates == max_candidates)
+          break;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool finished() const { return done; }
+
+private:
+  const real_type r;
+  const int max_iterations;
+  std::atomic<bool> &stop;
+  Fn fn;
+  int candidates = 0, last_candidate = 0;
+  bool done = false;
+};
+
+template <int N, int Precision, typename Fn>
+auto search(const view_coords &coords, std::atomic<bool> &stop,
+            const fractals::reference_orbit *reference, Fn fn) {
+  minibrot_search<N, Fn> search(coords, stop, fn);
+  if (auto orbit = low_precision_orbit<N>::create(coords, reference)) {
+    auto result = search.run(*orbit);
+    if (result || search.finished())
+      return result;
+  }
+  return search.run(high_precision_orbit<N, Precision>(coords));
 }
 
 view_coords move(view_coords coords, const delta_type &delta) {
@@ -338,10 +430,11 @@ view_coords move(view_coords coords, const delta_type &delta) {
 
 std::optional<fractals::view_coords>
 fractals::find_rotational_center(const view_coords &coords, int power,
-                                 std::atomic<bool> &stop) {
+                                 std::atomic<bool> &stop,
+                                 const std::shared_ptr<const reference_orbit> &reference) {
   return select_precision(coords, power, [&]<int N, int Precision>() {
     return search<N, Precision>(
-        coords, stop,
+        coords, stop, reference.get(),
         [&](const auto &finder, int) -> std::optional<view_coords> {
           if (auto found = finder.find_symmetry())
             return move(coords, found->center);
@@ -352,10 +445,11 @@ fractals::find_rotational_center(const view_coords &coords, int power,
 
 std::optional<fractals::minibrot>
 fractals::find_minibrot(const view_coords &coords, int power, double max_size,
-                        std::atomic<bool> &stop) {
+                        std::atomic<bool> &stop,
+                        const std::shared_ptr<const reference_orbit> &reference) {
   return select_precision(coords, power, [&]<int N, int Precision>() {
     return search<N, Precision>(
-        coords, stop,
+        coords, stop, reference.get(),
         [&](const auto &finder, int period) -> std::optional<minibrot> {
           auto found = finder.find_minibrot();
           if (!found)

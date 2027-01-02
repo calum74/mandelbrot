@@ -38,6 +38,19 @@ If it converges to a point in the view then it's a nucleus. This is calculated r
 to the center of the view using perturbation, so only the first orbit needs high
 precision.
 
+In deep views, nearly all of the time is spent on that orbit. But if there is already an
+image, then it has a [reference orbit](theory.md), and the first orbit can be calculated
+relative to that instead. So applications should pass the result of
+`view_animation::get_reference_orbit()`. At a radius of $10^{-10000}$, this takes 0.02
+seconds instead of 3. It makes little difference above about $10^{-100}$, where Newton's
+method takes longer than the orbit.
+
+This also works for other views within the image, down to 1/16 of its radius. The
+reference orbit usually ends at its period, and then the calculation carries on from its
+beginning. If it ended at the maximum number of iterations instead, then it isn't
+accurate any further than that, so the search starts again in high precision, but without
+repeating the periods that it has already tried.
+
 ## Returning to 0
 
 Let $c_0$ be a nucleus with period $P$, and define two derivatives of its orbit:

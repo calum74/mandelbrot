@@ -74,6 +74,7 @@ void fractals::view::start_calculating() {
   if (!valid())
     return;
   stop_calculating();
+  set_reference_orbit(nullptr);
 
   if (!keep_values) {
     kept_iterations = calculation_coords.max_iterations;
@@ -102,6 +103,7 @@ void fractals::view::start_calculating() {
     // `calculation_coords` can be updated by the listener
     const auto coords = calculation_coords;
     calculation = fractal->create(coords, width(), height(), stop_calculation);
+    set_reference_orbit(calculation->get_reference_orbit());
 
     my_calculation_pixmap pm(*this);
     points_start_time =
@@ -303,6 +305,7 @@ void fractals::view::set_fractal(const fractals::fractal &f, bool init_coords,
   stop_animating();
   stop_calculating();
   end_gesture();
+  set_reference_orbit(nullptr);
 
   fractal = f.create();
   if (init_coords)
@@ -315,6 +318,7 @@ void fractals::view::set_coords(const view_coords &vc, bool recalculate) {
   stop_animating();
   stop_calculating();
   end_gesture();
+  set_reference_orbit(nullptr);
 
   auto pixel_aspect = calculation_coords.pixel_aspect;
   calculation_coords = vc;
@@ -611,6 +615,19 @@ const fractals::calculation_metrics &fractals::view::get_metrics() const {
 
 const fractals::view_pixmap &fractals::view::calculated_values() const {
   return current_calculation_values;
+}
+
+std::shared_ptr<const fractals::reference_orbit>
+fractals::view::get_reference_orbit() const {
+  std::lock_guard<std::mutex> lock(reference_mutex);
+  return reference;
+}
+
+void fractals::view::set_reference_orbit(
+    std::shared_ptr<const reference_orbit> new_reference) {
+  // Swap them so that the old one, which can be large, is destroyed after unlocking
+  std::lock_guard<std::mutex> lock(reference_mutex);
+  reference.swap(new_reference);
 }
 
 fractals::calculation_progress fractals::view::get_progress() const {
