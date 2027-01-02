@@ -14,9 +14,6 @@ struct calculation_metrics {
   double min_depth;
   double max_depth;
 
-  // The position of a pixel that's deeper than 99.99% of the image
-  int p9999_x, p9999_y;
-
   std::uint64_t points_calculated;
   double seconds_per_point;
 

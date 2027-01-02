@@ -612,6 +612,119 @@ void test_empty_range() {
 }
 } // namespace
 
+// Every point is next to the boundary, or none of them are. Each image takes a while.
+std::atomic<bool> has_boundary = true;
+
+class slow_calculation : public fractals::fractal_calculation {
+public:
+  void initialize(const view_coords &, int, int,
+                  std::atomic<bool> &stop) override {
+    const auto end = std::chrono::steady_clock::now() + 60ms;
+    while (!stop && std::chrono::steady_clock::now() < end)
+      std::this_thread::sleep_for(1ms);
+  }
+  double calculate(int x, int y) const override {
+    return has_boundary ? 300 + x + y : 300;
+  }
+};
+
+class slow_factory : public test_factory {
+public:
+  std::shared_ptr<fractals::fractal_calculation>
+  create(const fractals::view_coords &c, int w, int h,
+         std::atomic<bool> &stop) const override {
+    auto result = std::make_shared<slow_calculation>();
+    result->initialize(c, w, h, stop);
+    return result;
+  }
+};
+
+class slow_fractal : public test_fractal {
+public:
+  std::shared_ptr<fractals::fractal_calculation_factory>
+  create() const override {
+    return std::make_shared<slow_factory>();
+  }
+};
+
+class navigation_listener : public fractals::view_listener {
+public:
+  std::atomic<int> finished = 0, interrupted = 0;
+  void calculation_started(numbers::radius, int) override {}
+  void values_changed() override {}
+  void calculation_finished(const fractals::calculation_metrics &m) override {
+    ++(m.fully_evaluated ? finished : interrupted);
+  }
+  void animation_finished(const fractals::calculation_metrics &) override {}
+};
+
+void test_random_navigation() {
+  navigation_listener listener;
+  fractals::AnimatedRenderer renderer(listener);
+  auto wait_for = [](auto condition) {
+    auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (!condition()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(1ms);
+    }
+  };
+  auto animating = [&] { return renderer.get_progress().animating; };
+  const fractals::view_coords start{0.0, 0.0, 2.0, 500};
+
+  renderer.resize(64, 48);
+  renderer.set_fractal(slow_fractal{}, true);
+  renderer.set_animation_speed(5ms, true); // Much faster than the images
+
+  // Start before the first image is finished. Every image is then finished before
+  // the next one starts, even though they are late.
+  renderer.set_coords(start);
+  listener.finished = listener.interrupted = 0;
+  renderer.auto_navigate();
+  assert(renderer.view.get_coords().same_view(start));
+  wait_for([&] { return listener.finished >= 6; });
+  assert(listener.interrupted == 0);
+  assert(animating());
+
+  // Stop at any time, including while waiting for an image
+  renderer.auto_navigate();
+  assert(!animating());
+  for (int i = 0; i < 60; ++i) {
+    renderer.auto_navigate();
+    assert(animating());
+    std::this_thread::sleep_for(std::chrono::milliseconds(3 * (i % 30)));
+    if (i % 2)
+      renderer.auto_navigate();
+    else
+      renderer.cancel_animations();
+    assert(!animating());
+  }
+
+  // Moving the view doesn't stop it from continuing
+  renderer.set_coords(start);
+  renderer.auto_navigate();
+  wait_for([&] { return renderer.view.is_animating(); });
+  renderer.scroll(3, 4);
+  listener.finished = 0;
+  wait_for([&] { return listener.finished >= 4; });
+  renderer.cancel_animations();
+
+  // Stops by itself if there is nothing to look at
+  has_boundary = false;
+  renderer.set_coords(start);
+  renderer.auto_navigate();
+  wait_for([&] { return !animating(); });
+  assert(renderer.view.get_coords().same_view(start));
+  assert(renderer.fully_calculated());
+  renderer.auto_navigate(); // When it has already been calculated
+  assert(!animating());
+
+  // Destroy it during an animation
+  has_boundary = true;
+  renderer.set_coords(start);
+  renderer.auto_navigate();
+  wait_for([&] { return renderer.view.is_animating(); });
+}
+
 int main() {
   test_scale_palette_during_calculation();
   test_iterations();
@@ -622,5 +735,6 @@ int main() {
   test_reset_gradient();
   test_animate_to_current_position();
   test_zoom_limit();
+  test_random_navigation();
   return 0;
 }

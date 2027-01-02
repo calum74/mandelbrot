@@ -10,8 +10,12 @@ using namespace std::literals::chrono_literals;
 constexpr double initial_radius = 2.0;
 constexpr int initial_iterations = 500;
 
+// Random navigation is slower than other animations, because it's for watching
+// rather than for getting somewhere
+constexpr double random_slowdown = 2;
+
 fractals::view_animation::view_animation(fractals::view_listener &listener)
-    : listener(listener) {
+    : listener(listener), navigator(std::random_device{}()) {
   view.set_listener(this);
   wait_for_completion = false;
   zoom_step_duration = 100ms;
@@ -24,12 +28,10 @@ fractals::view_animation::view_animation(fractals::view_listener &listener)
 
 fractals::view_animation::~view_animation() {
   {
-    // Without the lock, the notification can be sent just before the thread
-    // starts to wait, and is then lost.
     std::unique_lock<std::mutex> lock(mutex);
     mode = animation::shutdown;
   }
-  animation_variable.notify_one();
+  wake_animation_loop();
   animation_loop_thread.wait();
 }
 
@@ -41,11 +43,17 @@ void fractals::view_animation::animate_to(
 
 void fractals::view_animation::set_coords(const view_coords &coords,
                                           bool recalculate) {
+  // The functions that move the view need the lock because animation_loop() could be
+  // starting the next step
+  std::unique_lock<std::mutex> lock(mutex);
+  forget_finished_image();
   view.set_coords(coords, recalculate);
 }
 
 void fractals::view_animation::set_fractal(const fractal &f, bool init,
                                            bool recalculate) {
+  std::unique_lock<std::mutex> lock(mutex);
+  forget_finished_image();
   view.set_fractal(f, init, recalculate);
 }
 
@@ -57,7 +65,10 @@ void fractals::view_animation::enable_orbit_tree(bool enabled) {
   view.enable_orbit_tree(enabled);
 }
 
-void fractals::view_animation::start_calculating() { view.start_calculating(); }
+void fractals::view_animation::start_calculating() {
+  std::unique_lock<std::mutex> lock(mutex);
+  view.start_calculating();
+}
 
 void fractals::view_animation::set_max_iterations(int max) {
   view.set_max_iterations(max);
@@ -71,17 +82,24 @@ void fractals::view_animation::stop_current_animation_and_set_as_current() {
 }
 
 void fractals::view_animation::zoom(int x, int y, double ratio) {
+  std::unique_lock<std::mutex> lock(mutex);
   view.zoom(x, y, ratio);
 }
 
 void fractals::view_animation::zoom_and_rotate(double ratio, double angle,
                                                double x, double y) {
+  std::unique_lock<std::mutex> lock(mutex);
   view.zoom_and_rotate(ratio, angle, x, y);
 }
 
-void fractals::view_animation::scroll(int dx, int dy) { view.scroll(dx, dy); }
+void fractals::view_animation::scroll(int dx, int dy) {
+  std::unique_lock<std::mutex> lock(mutex);
+  view.scroll(dx, dy);
+}
 
 void fractals::view_animation::set_size(int w, int h, double pixel_aspect) {
+  std::unique_lock<std::mutex> lock(mutex);
+  forget_finished_image();
   view.set_size(w, h, pixel_aspect);
 }
 
@@ -127,6 +145,7 @@ int fractals::view_animation::height() const { return view.height(); }
 
 void fractals::view_animation::calculation_started(numbers::radius r,
                                                    int max_iterations) {
+  forget_finished_image();
   listener.calculation_started(r, max_iterations);
 }
 
@@ -137,19 +156,31 @@ void fractals::view_animation::calculation_finished(
   listener.calculation_finished(metrics);
 
   quality_duration = 1s * metrics.seconds_per_point * width() * height();
-  random_x = metrics.p9999_x;
-  random_y = metrics.p9999_y;
+
+  if (metrics.fully_evaluated) {
+    std::lock_guard<std::mutex> lock(navigation_mutex);
+    const double pixels = view.calculated_values().size();
+    // If most pixels were already known then the time isn't representative
+    const double render_time = metrics.points_calculated > 0.5 * pixels
+                                   ? metrics.render_time_seconds
+                                   : 0;
+    finished = {view.get_coords(), render_time};
+    if (mode == animation::navigate_randomly)
+      choose_destination();
+  }
 
   if (mode == animation::start_navigate_to_point) {
     mode = animation::navigate_to_point;
-    animation_variable.notify_one();
+    wake_animation_loop();
+  } else if (mode == animation::navigate_randomly) {
+    wake_animation_loop();
   }
 }
 
 void fractals::view_animation::animation_finished(
     const calculation_metrics &metrics) {
   listener.animation_finished(metrics);
-  animation_variable.notify_one();
+  wake_animation_loop();
 }
 
 void fractals::view_animation::navigate_at_cursor(int x, int y) {
@@ -199,11 +230,13 @@ void fractals::view_animation::stop_at_zoom_limit() {
 }
 
 void fractals::view_animation::animation_loop() {
-  std::unique_lock<std::mutex> lock(mutex);
-  constexpr auto max_step_size = 5s;
-
   while (mode != animation::shutdown) {
-    animation_variable.wait(lock);
+    {
+      std::unique_lock<std::mutex> lock(navigation_mutex);
+      animation_variable.wait(lock, [&] { return event; });
+      event = false;
+    }
+    std::unique_lock<std::mutex> lock(mutex);
 
     switch (mode) {
     case animation::navigate_at_cursor: {
@@ -227,12 +260,9 @@ void fractals::view_animation::animation_loop() {
         mode = animation::none;
       }
     } break;
-    case animation::navigate_randomly: {
-      auto [duration, wait] = get_step_duration(animate_step_duration);
-      view.animate_to(random_x, random_y, duration, wait);
-      stop_at_zoom_limit();
+    case animation::navigate_randomly:
+      continue_navigation();
       break;
-    }
     case animation::start_navigate_to_point:
     case animation::none:
     case animation::single_zoom:
@@ -321,10 +351,84 @@ void fractals::view_animation::navigate_randomly() {
     view.stop_current_animation_and_set_as_current();
   } else {
     mode = animation::navigate_randomly;
-    auto [duration, wait] = get_step_duration(animate_step_duration);
-    view.animate_to(random_x, random_y, duration, wait);
-    stop_at_zoom_limit();
+    bool ready = false;
+    {
+      std::lock_guard<std::mutex> lock(navigation_mutex);
+      navigator.restart();
+      next_destination.reset();
+      keep_speed = false;
+      if (finished) {
+        choose_destination();
+        ready = true;
+      }
+    }
+    // Otherwise, calculation_finished() carries on
+    if (ready)
+      continue_navigation();
+    else if (!view.get_progress().calculating)
+      view.start_calculating();
   }
+}
+
+void fractals::view_animation::set_navigation_seed(unsigned seed) {
+  std::lock_guard<std::mutex> lock(navigation_mutex);
+  navigator = random_navigator(seed);
+}
+
+std::chrono::duration<double>
+fractals::view_animation::random_step_duration() const {
+  return random_slowdown * animate_step_duration;
+}
+
+void fractals::view_animation::choose_destination() {
+  // Leave some time to spare, because this is only an estimate. The fastest speed
+  // is limited by the calculation, and shouldn't only choose trivial places.
+  const double available =
+      std::max(0.7 * random_step_duration().count(), 0.25);
+  next_destination = {finished->coords,
+                      navigator.next(view.calculated_values(),
+                                     finished->render_time, available)};
+}
+
+void fractals::view_animation::continue_navigation() {
+  // The animation and the calculation can finish in any order, and we need both
+  if (view.is_animating())
+    return;
+  destination next;
+  bool continuing;
+  {
+    std::lock_guard<std::mutex> lock(navigation_mutex);
+    if (!next_destination)
+      return;
+    next = *std::move(next_destination);
+    next_destination.reset();
+    continuing = keep_speed;
+    keep_speed = true;
+  }
+  // If the view has moved, then wait for that to be calculated
+  if (!next.from.same_view(view.get_coords()))
+    return;
+  if (!next.point || !view.can_zoom_in()) {
+    mode = animation::none;
+    return;
+  }
+  view.animate_steadily(next.point->x, next.point->y, random_step_duration(),
+                        continuing);
+  stop_at_zoom_limit();
+}
+
+void fractals::view_animation::forget_finished_image() {
+  std::lock_guard<std::mutex> lock(navigation_mutex);
+  finished.reset();
+  next_destination.reset();
+}
+
+void fractals::view_animation::wake_animation_loop() {
+  {
+    std::lock_guard<std::mutex> lock(navigation_mutex);
+    event = true;
+  }
+  animation_variable.notify_one();
 }
 
 bool fractals::view_animation::fully_calculated() const {

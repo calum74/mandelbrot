@@ -1,9 +1,12 @@
 // Navigates a view, by running a sequence of animations.
 
 #pragma once
+#include "random_navigator.hpp"
 #include "view.hpp"
 #include "view_listener.hpp"
 #include "fractal_calculation.hpp"
+
+#include <optional>
 
 namespace fractals {
 
@@ -39,8 +42,14 @@ public:
   // Zooms from the initial view to the current position
   void animate_to_current_position();
 
-  // Keeps zooming in on a deep point in the image, or aborts current animation
+  // Keeps zooming in on places that are chosen automatically, or aborts the current
+  // animation. This only moves once each image has been calculated. It stops if
+  // there is nothing to look at, such as inside the set. See random_navigator.
   void navigate_randomly();
+
+  // Makes navigate_randomly() repeatable, except that it also depends on the time
+  // needed to calculate each image
+  void set_navigation_seed(unsigned seed);
 
   void set_threading(int);
   void enable_orbit_tree(bool enabled);
@@ -89,7 +98,6 @@ public:
   bool wait_for_completion;
 
 private:
-  fractals::view view;
   view_listener &listener;
 
   std::future<void> animation_loop_thread;
@@ -114,7 +122,6 @@ private:
 
   // Protected by mutex
   int mouse_x, mouse_y;
-  int random_x, random_y;
 
   // Written under mutex, but can be read at any time
   enum class animation {
@@ -128,11 +135,38 @@ private:
   };
   std::atomic<animation> mode;
 
+  // For navigate_randomly(). These are protected by navigation_mutex, which is never
+  // held for long. The listener can't use `mutex`, because that can be held while
+  // waiting for the listener to return.
+  struct finished_image {
+    view_coords coords;
+    double render_time; // In seconds, or 0 if unknown
+  };
+  struct destination {
+    view_coords from;
+    std::optional<random_navigator::point> point; // Nothing if there isn't one
+  };
+  std::mutex navigation_mutex;
+  random_navigator navigator;
+  std::optional<finished_image> finished; // view.calculated_values(), if finished
+  std::optional<destination> next_destination;
+  bool keep_speed = false; // False for the first step
+  bool event = false; // There is something for animation_loop() to do
+
+  std::chrono::duration<double> random_step_duration() const;
+  void choose_destination(); // Requires navigation_mutex
+  void continue_navigation(); // Requires mutex
+  void forget_finished_image();
+  void wake_animation_loop();
+
   void calculation_started(numbers::radius, int max_iterations) override;
   void values_changed() override;
   void calculation_finished(const calculation_metrics &) override;
   void animation_finished(const calculation_metrics &) override;
 
   void animation_loop();
+
+  // Declared last so that its threads stop before the rest is destroyed
+  fractals::view view;
 };
 } // namespace fractals

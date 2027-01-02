@@ -4,7 +4,6 @@
 #include "view.hpp"
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
-#include "percentile.hpp"
 #include "view_listener.hpp"
 
 #include <algorithm>
@@ -121,6 +120,8 @@ void fractals::view::start_calculating() {
 
     metrics.seconds_per_point = duration.count() / metrics.points_calculated;
     metrics.render_time_seconds = duration.count();
+    if (calculation_completed)
+      last_render_time = duration.count();
     {
       // If we were interrupted, the last layer is incomplete, or there could be
       // no complete layers at all. Use the depths of whatever was calculated,
@@ -167,6 +168,10 @@ void fractals::view::animation_thread() {
           std::chrono::system_clock::now() - animation_start;
 
       double time_ratio = duration.count() / animation_duration.count();
+      if (steady) {
+        advance_steadily();
+        time_ratio = steady_progress;
+      }
 
       if (time_ratio >= 1) {
         time_ratio = 1;
@@ -207,6 +212,34 @@ void fractals::view::animation_thread() {
                                        wait_for_calculation_to_complete;
     }
   }
+}
+
+void fractals::view::advance_steadily() {
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::min(
+      std::chrono::duration<double>(now - steady_last_frame).count(), 0.1);
+  steady_last_frame = now;
+
+  const double remaining = 1 - steady_progress;
+  double speed = 1 / animation_duration.count();
+  if (!calculation_completed) {
+    // Don't arrive before the image is ready. At first, assume that it takes as
+    // long as the last one.
+    const double elapsed = std::chrono::duration<double>(
+                               std::chrono::system_clock::now() - animation_start)
+                               .count();
+    const double done = double(points_completed) / std::max<double>(points_total, 1);
+    const double wait = done > 0.1 ? elapsed * (1 - done) / done
+                                   : std::max(last_render_time - elapsed, elapsed);
+    speed = std::min(speed, remaining / (1.2 * wait + 0.05));
+  }
+
+  constexpr double smoothing = 0.3; // Seconds
+  steady_speed += (speed - steady_speed) * (1 - std::exp(-dt / smoothing));
+  steady_progress += steady_speed * dt;
+  // Keep creeping forwards, because the end of the animation needs the image
+  if (!calculation_completed && steady_progress > 0.99)
+    steady_progress = std::max(1 - remaining * std::exp(-dt), 0.99);
 }
 
 void fractals::view::complete_layer(double min_depth, double max_depth,
@@ -322,7 +355,8 @@ bool fractals::view::valid() const {
 void fractals::view::animate_to(double x, double y,
                                 std::chrono::duration<double> duration,
                                 bool wait, const view_coords &new_coords,
-                                double ratio, int min_iterations) {
+                                double ratio, int min_iterations,
+                                bool is_steady) {
 
   previous_values_are_fully_evaluated =
       metrics.fully_evaluated || calculation_completed;
@@ -334,6 +368,7 @@ void fractals::view::animate_to(double x, double y,
   previous_calculation_values = current_calculation_values;
 
   animating = true;
+  steady = is_steady;
   rendered_zoom_ratio = 1;
   animation_start = std::chrono::system_clock::now();
   animation_duration = duration;
@@ -379,6 +414,26 @@ void fractals::view::animate_to(int x, int y,
   const double ratio = limit_zoom(0.5);
   animate_to(x, y, duration, wait,
              calculation_coords.zoom(ratio, width(), height(), x, y), ratio);
+}
+
+void fractals::view::animate_steadily(double x, double y,
+                                      std::chrono::duration<double> duration,
+                                      bool keep_speed) {
+  if (!can_zoom_in())
+    return;
+  stop_calculating();
+  stop_animating();
+  // If we keep the speed then also keep the time of the last frame, to make up for
+  // the time between the two animations
+  if (!keep_speed) {
+    steady_speed = 0;
+    steady_last_frame = std::chrono::steady_clock::now();
+  }
+  steady_progress = 0;
+  const double ratio = limit_zoom(0.5);
+  animate_to(x, y, duration, true,
+             calculation_coords.zoom(ratio, width(), height(), x, y), ratio, 0,
+             true);
 }
 
 void fractals::view::animate_to(const view_coords &target,
@@ -554,6 +609,10 @@ const fractals::calculation_metrics &fractals::view::get_metrics() const {
   return metrics;
 }
 
+const fractals::view_pixmap &fractals::view::calculated_values() const {
+  return current_calculation_values;
+}
+
 fractals::calculation_progress fractals::view::get_progress() const {
   calculation_progress result;
   // Read this first, so that once it's false, the radius is final
@@ -593,8 +652,6 @@ void fractals::view::set_max_iterations(int max) {
 void fractals::measure_depths(const view_pixmap &values,
                               calculation_metrics &metrics) {
   // Find the depths.
-  std::vector<int> coloured_pixels;
-  coloured_pixels.reserve(values.size());
   double min_depth = 0, max_depth = 0;
   for (int i = 0; i < values.size(); ++i) {
     // Excludes pixels that are missing (NaN) or from an unrelated view
@@ -603,22 +660,10 @@ void fractals::measure_depths(const view_pixmap &values,
         min_depth = values[i].value;
       max_depth = std::max(max_depth, values[i].value);
     }
-    if (values[i].error == 0 && values[i].value > 0)
-      coloured_pixels.push_back(i);
   }
 
   metrics.displayed_min_depth = min_depth;
   metrics.displayed_max_depth = max_depth;
-
-  if (coloured_pixels.size() > 100) {
-    // view_animation::navigate_randomly() zooms in here. This isn't the deepest
-    // pixel, so that the destination doesn't depend on a single extreme value.
-    auto cmp = [&](int a, int b) { return values[a].value < values[b].value; };
-    auto p9999 = *top_percentile(coloured_pixels.begin(), coloured_pixels.end(),
-                                 0.9999, cmp);
-    metrics.p9999_x = p9999 % values.width();
-    metrics.p9999_y = p9999 / values.width();
-  }
 }
 
 bool fractals::view::is_animating() const { return animating; }

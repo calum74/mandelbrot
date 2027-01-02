@@ -72,6 +72,7 @@ new places, and are displayed until they have been calculated again. Each pixel 
 |---|---|
 | [view.hpp](../include/view.hpp) | `view`, an image that's calculated in the background, with an animation for zooming |
 | [view_animation.hpp](../include/view_animation.hpp) | `view_animation`, which zooms continuously by running one animation after another |
+| [random_navigator.hpp](../include/random_navigator.hpp) | `random_navigator`, which chooses where to zoom next when exploring automatically |
 | [view_listener.hpp](../include/view_listener.hpp) | `view_listener`, the interface for notifications |
 | [view_coords.hpp](../include/view_coords.hpp), [plane.hpp](../include/plane.hpp) | `view_coords`, the position, radius and rotation of a view, and `plane`, which maps pixels to points |
 | [calculation_pixmap.hpp](../include/calculation_pixmap.hpp), [rendering_sequence.hpp](../include/rendering_sequence.hpp) | `calculation_pixmap`, which calculates every pixel, and the order of the pixels |
@@ -144,7 +145,8 @@ Rules inside the library:
   a calculation uses, stop it first.
 - `view::mutex` protects the metrics and the image on display. It can be held for a
   long time while copying an image, so `get_progress()` uses atomics instead.
-- `view_animation` has a mutex for its current mode, and `AnimatedRenderer` has one for
+- `view_animation` has a mutex for its current mode and for moving the view, another for
+  its destination that the listener can also use, and `AnimatedRenderer` has one for
   its colours.
 - `fractal_calculation::calculate()` is called from many threads at once, so it can't
   change anything that isn't atomic.
@@ -173,6 +175,6 @@ The tests are ordinary programs in [test](../test) that use `assert`.
 | Orbits | `tests`, `orbit_tests`, `orbit_manager_tests`, `bilinear_tests` |
 | Accuracy compared with full precision | `accuracy_tests`, `deep_tests`, `slope_tests` |
 | Orbit tree | `orbit_tree_tests` |
-| Views and animations | `view_tests`, `navigation_tests`, `rotation_tests`, `aspect_tests` |
+| Views and animations | `view_tests`, `navigation_tests`, `rotation_tests`, `aspect_tests`, `random_navigator_tests` |
 | Symmetry and clones | `center_tests`, `clone_tests` |
-| Speed (run these by hand) | `bench`, `bench_bookmarks`, `bench_orbit_tree`, `bench_multiply` |
+| Speed (run these by hand) | `bench`, `bench_bookmarks`, `bench_orbit_tree`, `bench_multiply`, `bench_navigation` |

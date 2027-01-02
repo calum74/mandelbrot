@@ -11,6 +11,7 @@ add_library(mandelbrot
     mandelbrot.cpp
     pixel_batch.cpp
     radius.cpp
+    random_navigator.cpp
     register_fractals.cpp
     registry.cpp
     rendering_sequence.cpp

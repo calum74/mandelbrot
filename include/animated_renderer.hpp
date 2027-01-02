@@ -45,7 +45,9 @@ public:
   // zoom_at_cursor() and smooth_zoom_in()
   void set_cursor(int move_x, int move_y);
 
-  // Keeps zooming in towards a deep point that is chosen automatically
+  // Keeps zooming in on interesting places that are chosen automatically, or stops if
+  // it's already moving. This is slower than set_animation_speed(), and slows down
+  // further if the images aren't ready.
   void auto_navigate();
 
   // Zooms from the initial view to the current one

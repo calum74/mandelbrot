@@ -78,6 +78,14 @@ public:
                   std::chrono::duration<double> duration,
                   bool wait_for_completion);
 
+  // Performs a smooth zoom x2 around (x,y), which doesn't finish until the next
+  // image has been calculated. If that's slow then the zoom slows down gradually,
+  // rather than stopping at the end. `duration` is the shortest time.
+  // `keep_speed` carries on at the speed of the last one, otherwise this starts
+  // slowly.
+  void animate_steadily(double x, double y,
+                        std::chrono::duration<double> duration, bool keep_speed);
+
   // Performs an instant zoom in or out around the given point. `ratio` is the new
   // radius divided by the old one, and is limited to between 0.5 and 2.
   // Cancels any animations in progress
@@ -103,6 +111,10 @@ public:
   // The coordinates being calculated. During an animation, this is its destination.
   const view_coords &get_coords() const;
   const calculation_metrics &get_metrics() const;
+
+  // The image for get_coords(), which might not be on display yet. Only use this
+  // during view_listener::calculation_finished(), or if nothing is being calculated.
+  const view_pixmap &calculated_values() const;
 
   // Can be called from any thread at any time, and does not block
   calculation_progress get_progress() const;
@@ -161,7 +173,7 @@ private:
   // True if we are calculating in the background.
   // This means that we'll display a zoom of the background image,
   // not the currently calculated image.
-  bool animating;  // Protected by mutex
+  std::atomic<bool> animating;
   bool previous_values_are_fully_evaluated = false;
   bool displayed_values_are_fully_evaluated = false;
 
@@ -182,6 +194,13 @@ private:
 
   std::chrono::time_point<std::chrono::system_clock> animation_start;
   std::chrono::duration<double> animation_duration;
+
+  // For animate_steadily(). The speed is the proportion of a step per second.
+  bool steady = false;
+  double steady_speed = 0, steady_progress = 0;
+  std::chrono::steady_clock::time_point steady_last_frame;
+  std::atomic<double> last_render_time = 0; // Of a finished image, in seconds
+  void advance_steadily(); // Updates these for the next frame
 
   view_pixmap previous_calculation_values, current_calculation_values;
 
@@ -214,11 +233,10 @@ private:
   // Zooms by `ratio` around the fixed point (x,y), to `new_coords`.
   void animate_to(double x, double y, std::chrono::duration<double> duration,
                   bool wait_for_completion, const view_coords &new_coords,
-                  double ratio, int min_iterations = 0);
-
+                  double ratio, int min_iterations = 0, bool steady = false);
 };
 
-// Finds the range of depths in an image, and where its deepest points are
+// Finds the range of depths in an image
 void measure_depths(const view_pixmap & values, calculation_metrics &metrics);
 
 } // namespace fractals
