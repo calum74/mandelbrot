@@ -19,10 +19,12 @@
 */
 
 #include "rotational_center.hpp"
+#include "bilinear_table.hpp"
 #include "mandelbrot_calculation.hpp"
 #include "orbit.hpp"
 #include "select_precision.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -59,6 +61,10 @@ delta_type normalize(const delta_type &x) {
 
 delta_type to_delta(const orbit_type &z) { return {z.real(), z.imag()}; }
 
+orbit_type to_double(const delta_type &z) {
+  return {z.real().to_double(), z.imag().to_double()};
+}
+
 // dz/dc for the next iteration
 template <int N>
 delta_type step_derivative(const delta_type &z, const delta_type &dz) {
@@ -75,25 +81,30 @@ delta_type step_derivative(const delta_type &z, const delta_type &dz) {
 template <int N> class symmetry_finder {
   using calculation = mandelbrot::mandelbrot_calculation<N>;
 
-  const std::vector<orbit_type> &reference; // At least `period` entries
+  const std::vector<orbit_type> &reference; // Ends at `period`
   const int period;
-  const delta_type reference_end; // The reference orbit at `period`
+  const delta_type reference_end;   // The reference orbit at `period`
+  const delta_type reference_deriv; // Its derivative
   const real_type r;
   std::atomic<bool> &stop;
 
 public:
-  symmetry_finder(const std::vector<orbit_type> &reference, int period,
-                  const delta_type &reference_end, real_type r,
+  symmetry_finder(const std::vector<orbit_type> &reference,
+                  const delta_type &reference_end,
+                  const delta_type &reference_deriv, real_type r,
                   std::atomic<bool> &stop)
-      : reference(reference), period(period), reference_end(reference_end),
-        r(r), stop(stop) {}
+      : reference(reference), period(static_cast<int>(reference.size()) - 1),
+        reference_end(reference_end), reference_deriv(reference_deriv), r(r),
+        stop(stop) {}
 
   std::optional<delta_type> find() const {
     auto center = find_center();
-    if (center && numbers::norm(*center) <= r * r)
+    if (center && numbers::norm(*center) <= r * r) {
+      const auto table = mandelbrot::bilinear_table::create<N>(reference);
       for (double radius : test_radii)
-        if (is_symmetrical(*center, r * real_type(radius)))
+        if (is_symmetrical(table, *center, r * real_type(radius)))
           return center;
+    }
     return std::nullopt;
   }
 
@@ -101,8 +112,11 @@ private:
   // Finds the nucleus of the minibrot by solving z_period = 0 using Newton's
   // method, and returns the center of symmetry around it.
   std::optional<delta_type> find_center() const {
-    delta_type c{0, 0};
-    for (int step = 0; step < max_newton_steps && !stop; ++step) {
+    if (numbers::norm(reference_deriv) == real_type(0))
+      return std::nullopt;
+    // The first step is from the reference orbit, which is already known
+    delta_type c = normalize(delta_type{0, 0} - reference_end / reference_deriv);
+    for (int step = 1; step < max_newton_steps && !stop; ++step) {
       delta_type epsilon{0, 0}, dz{0, 0}, A{1, 0};
       for (int i = 0; i < period; ++i) {
         delta_type z = to_delta(reference[i]) + epsilon;
@@ -150,12 +164,17 @@ private:
   }
 
   // Tests whether there is a rotational symmetry at a given distance
-  bool is_symmetrical(const delta_type &center, const real_type &distance) const {
+  bool is_symmetrical(const mandelbrot::bilinear_table &table,
+                      const delta_type &center,
+                      const real_type &distance) const {
     int passed = 0;
-    for (int i = 0; i < test_points && !stop; ++i) {
+    // Stop as soon as the result is known
+    for (int i = 0; i < test_points && passed < required_points &&
+                    i - passed <= test_points - required_points && !stop;
+         ++i) {
       // Avoid the real axis, because it's not representative
       double angle = 2 * std::numbers::pi * (i + 0.3) / test_points / N;
-      if (is_symmetrical(center, distance, angle))
+      if (is_symmetrical(table, center, distance, angle))
         ++passed;
     }
     return passed >= required_points;
@@ -164,7 +183,8 @@ private:
   // The symmetry comes from raising z to the power of N just after the first
   // period. If there is a symmetry, then the orbits of the rotated points merge
   // there, and from then on they are the orbits of points close together.
-  bool is_symmetrical(const delta_type &center, const real_type &distance,
+  bool is_symmetrical(const mandelbrot::bilinear_table &table,
+                      const delta_type &center, const real_type &distance,
                       double angle) const {
     auto point = [&](double a) {
       return normalize(center + delta_type{distance * real_type(std::cos(a)),
@@ -174,23 +194,47 @@ private:
     const delta_type c2 = point(angle + 2 * std::numbers::pi / N);
     const real_type max_distance = distance * real_type(tolerance);
 
+    // These can underflow, but only if they are too small to matter
+    auto bound = [](const delta_type &a, const delta_type &b) {
+      return std::max(mandelbrot::magnitude_bound(to_double(a)),
+                      mandelbrot::magnitude_bound(to_double(b)));
+    };
+    const double max_c = bound(c1, c2);
+
     delta_type epsilon1{0, 0}, epsilon2{0, 0}, dz{0, 0};
 
-    for (int n = 0, i = 0; n < 2 * period && !stop; ++n) {
-      dz = step_derivative<N>(to_delta(reference[i]) + epsilon1, dz);
-      epsilon1 =
-          normalize(calculation::step_epsilon(reference[i], epsilon1, c1));
-      epsilon2 =
-          normalize(calculation::step_epsilon(reference[i], epsilon2, c2));
+    for (int n = 0, i = 0; n < 2 * period && !stop;) {
+      // Both orbits take the same steps, so that they can be compared. Don't skip
+      // anything after the first period, because the orbits could be close to each
+      // other for only a few iterations.
+      int length = 1;
+      const auto *step =
+          n < period ? table.lookup(i, bound(epsilon1, epsilon2), max_c,
+                                    period - i, length)
+                     : nullptr;
+      if (step) {
+        const delta_type A = to_delta(step->A), B = to_delta(step->B);
+        dz = normalize(A * dz + B);
+        epsilon1 = normalize(A * epsilon1 + B * c1);
+        epsilon2 = normalize(A * epsilon2 + B * c2);
+      } else {
+        dz = step_derivative<N>(to_delta(reference[i]) + epsilon1, dz);
+        epsilon1 =
+            normalize(calculation::step_epsilon(reference[i], epsilon1, c1));
+        epsilon2 =
+            normalize(calculation::step_epsilon(reference[i], epsilon2, c2));
+      }
+      n += length;
+      i += length;
 
-      if (++i == period) {
+      if (i == period) {
         // Go back to the beginning of the reference orbit
         epsilon1 = normalize(reference_end + epsilon1);
         epsilon2 = normalize(reference_end + epsilon2);
         i = 0;
       }
 
-      if (n >= period) {
+      if (n > period) {
         // The distance between the orbits, divided by the derivative, is the
         // distance between the points. This is only valid if the orbits are
         // close, and the derivative is large enough to ignore the difference
@@ -222,29 +266,36 @@ std::optional<view_coords> find_center(const view_coords &coords,
       orbit(high_precision_type{high_precision_real{coords.x},
                                 high_precision_real{coords.y}});
 
-  std::vector<orbit_type> reference;
+  // Only as precise as the view needs, because this is slow in deep views. The
+  // extra bits are the same as for the reference orbits of images.
+  constexpr int extra_bits = 100;
+  orbit.set_precision(extra_bits - normalize(r).exponent());
+
+  std::vector<orbit_type> reference{{0, 0}};
   delta_type dz{0, 0};
-  orbit_type z{0, 0};
   int candidates = 0;
 
   for (int n = 1; n <= coords.max_iterations && !stop; ++n) {
-    reference.push_back(z);
-    dz = step_derivative<N>(to_delta(z), dz);
+    dz = step_derivative<N>(to_delta(reference.back()), dz);
+    // An error in z has the same effect as moving c by error/dz, so z needs fewer
+    // bits as dz increases
+    orbit.reduce_precision(std::max({0, int(normalize(dz.real()).exponent()),
+                                     int(normalize(dz.imag()).exponent())}));
     ++orbit;
 
     // This can be too small for a double
     delta_type high_z{numbers::number_cast<real_type>((*orbit).real()),
                       numbers::number_cast<real_type>((*orbit).imag())};
-    z = {high_z.real().to_double(), high_z.imag().to_double()};
+    reference.push_back(to_double(high_z));
 
-    if (mandelbrot::escaped(z))
+    if (mandelbrot::escaped(reference.back()))
       break;
 
     // The view is mapped to a disc of radius r.dz around z. If that contains 0
     // then we expect to find a minibrot with a period of n
     if (numbers::norm(high_z) < r * r * numbers::norm(dz)) {
       if (auto center =
-              symmetry_finder<N>(reference, n, high_z, r, stop).find()) {
+              symmetry_finder<N>(reference, high_z, dz, r, stop).find()) {
         auto result = coords;
         result.x += numbers::number_cast<view_coords::value_type>(
             center->real());
