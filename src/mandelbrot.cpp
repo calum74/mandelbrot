@@ -176,44 +176,6 @@ public:
     shift_y = y;
   }
 
-  double distance_between_matches(double x1, double y1, double x2, double y2,
-                                  std::atomic<bool> &stop) const override {
-    auto z1 = orbits.lookup(get_delta(x1, y1));
-    auto z2 = orbits.lookup(get_delta(x2, y2));
-
-    // The derivative of z2, relative to its position in pixels. We only need its
-    // magnitude, so ignore any rotation.
-    const DeltaType pixel{coords.dx, DeltaReal(0)};
-    DeltaType derivative{};
-    double result = std::numeric_limits<double>::infinity();
-
-    // When the orbits have merged, the distance between them divided by the
-    // derivative is the distance between the points. The orbits can separate
-    // and merge several times, but only the last time matters.
-    constexpr double merged = 1e-3;
-    while (!stop && z2.iteration() < max_iterations) {
-      derivative = numbers::normalize(
-          DeltaType{DeltaReal(power), DeltaReal(0)} *
-              numbers::pow<power - 1>(z2.small_value()) *
-              derivative +
-          pixel);
-      ++z1;
-      ++z2;
-      auto difference = *z1 - *z2;
-      auto difference_norm = numbers::norm(difference);
-      if (difference_norm < merged * merged) {
-        auto n = numbers::norm(derivative);
-        // This can underflow
-        if (n > DeltaReal(0))
-          result = std::sqrt(numbers::number_cast<double>(
-              numbers::number_cast<DeltaReal>(difference_norm) / n));
-      }
-      if (mandelbrot::escaped(*z1) || mandelbrot::escaped(*z2))
-        break;
-    }
-    return result;
-  }
-
 private:
   // The position of a pixel relative to the reference orbit
   DeltaType get_delta(double x, double y) const {

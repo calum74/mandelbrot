@@ -5,7 +5,6 @@
 #include "calculation_progress.hpp"
 #include "fractal.hpp"
 #include "fractal_calculation.hpp"
-#include "pixel_symmetry.hpp"
 #include "pixmap.hpp"
 #include "numbers/radius.hpp"
 #include "view_coords.hpp"
@@ -51,18 +50,10 @@ public:
   void set_coords(const view_coords &new_coords, bool recalculate);
   void set_threading(int threads); // 0 for hardware
 
-  // Whether to save time by copying pixels in views with a rotational symmetry.
-  // Takes effect on the next calculation.
-  void enable_symmetry(bool enabled);
-
   // Whether to calculate tiles using an orbit tree, if the fractal supports
   // this. The image then appears in tiles instead of getting gradually sharper.
-  // Takes effect on the next calculation.
+  // On by default. Takes effect on the next calculation.
   void enable_orbit_tree(bool enabled);
-
-  // How far the pixels are from their nominal position. This is less than a
-  // pixel, and only changes when starting a calculation.
-  pixel_symmetry::grid_shift get_grid_shift() const { return grid_shift; }
 
   // Whether we are above view_coords::min_radius(). All of the functions below
   // stop zooming in at this radius, and do nothing if we are already there.
@@ -143,19 +134,7 @@ private:
   // Returns 1 if it's not possible to zoom in.
   double limit_zoom(double ratio) const;
 
-  std::atomic<bool> symmetry_enabled = true;
-  std::atomic<bool> orbit_tree_enabled = false;
-
-  // The last center of symmetry, which is often still the center after zooming.
-  // Only used by the calculation, or when it's stopped.
-  std::optional<view_coords> symmetry_center;
-
-  // The grid shifts of `current_calculation_values` and
-  // `previous_calculation_values`. Written under mutex.
-  pixel_symmetry::grid_shift grid_shift, previous_grid_shift;
-
-  // Creates `calculation`, and finds any symmetry
-  std::optional<pixel_symmetry> create_calculation();
+  std::atomic<bool> orbit_tree_enabled = true;
 
   std::future<void> calculation_future;
   std::future<void> animation_future;

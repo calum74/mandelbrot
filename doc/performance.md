@@ -31,6 +31,7 @@ do, because they are sensitive to any rounding.
 | Bilinear approximation instead of one Taylor series per image | 4.5 times faster (28.5s to 6.3s), and far more accurate |
 | The orbit tree, when both use the same SIMD | 2.2 to 2.7 times faster on average, with the same accuracy |
 | Stopping the reference orbit at its period | Up to 2.3 times faster, but most views are within 10% |
+| Copying symmetrical pixels | Rejected: slower on average, and less accurate |
 
 ## The orbit tree
 
@@ -268,6 +269,38 @@ of what they were.
 
 Near a minibrot, the reference orbit passes extremely close to 0, and BLA can't skip over this. The orbit is divided into long pieces which aren't aligned to powers of 2, so each needed many small steps. The table also contains steps of any length that start immediately after the closest approaches to 0. In one view with a radius of 5e-244 and a period of 2739, this reduced the steps per pixel from 548 to 133, and the time from 0.45s to 0.10s. Most views don't have any of these steps, and take the same time as before.
 
-## Symmetry
+## Copying symmetrical pixels
 
-Copying symmetrical pixels is off by default in `mandelbrot-qt`, because finding a symmetry often takes longer than the tree needs to calculate the whole image. In a spot check of 35 bookmarks at 1100x760 with 10 threads, the tree took 19.2s without symmetry and 28.9s with it. It was over 10% slower in 12 views (*Magnum Opus Ex* took 3.6s instead of 1.4s), and over 10% faster in 7 (*Wireframe* took 1.1s instead of 2.1s).
+Views around a minibrot are [approximately symmetrical](symmetry.md), so pixels can be
+copied instead of calculated. This was tried, and was removed in January 2027.
+
+### With the orbit tree
+
+In a spot check of 35 bookmarks at 1100x760 with 10 threads, the tree took 19.2s without symmetry and 28.9s with it. It was over 10% slower in 12 views (*Magnum Opus Ex* took 3.6s instead of 1.4s), and over 10% faster in 7 (*Wireframe* took 1.1s instead of 2.1s). Finding a symmetry often takes longer than the tree needs to calculate the whole image.
+
+### Instead of the orbit tree
+
+Milliseconds using `mandelbrot-bench` with 10 threads, on an Apple M4 at 1900x1200.
+*Separate* is `tile_method::separate`, as [above](#compared-with-separate-pixels). The last
+two columns calculate individual points without SIMD, as used by `view` when the tree is
+turned off.
+
+| View | Tree | Separate | Points | Points, with symmetry | Copied |
+|---|---|---|---|---|---|
+| Whole set | 43 | 47 | 661 | 660 | 0 |
+| Seahorse | 91 | 137 | 1199 | 1206 | 0 |
+| Voyage | 383 | 581 | 2092 | 2082 | 0 |
+| Flare | 39 | 111 | 1186 | 1182 | 0 |
+| Just Julia | 166 | 1102 | 3963 | 2146 | 48% |
+| Another cartwheel | 472 | 1718 | 5456 | 3809 | 32% |
+| Flower | 61 | 549 | 2406 | 2163 | 13% |
+| Tick Tock | 218 | 971 | 3712 | 2149 | 49% |
+| Deep e-244 | 197 | 280 | 1182 | 1601 | 0 |
+| Cornflowers | 55 | 218 | 1276 | 1281 | 0 |
+| Magnum Opus Ex | 376 | 749 | 2014 | 2041 | 0 |
+| Cubic Julia 2 | 582 | 956 | 4439 | 4403 | 0 |
+
+- Only 4 of the 12 views had pixels that could be copied. These were 1.1 to 1.8 times faster than without symmetry, but still 8 to 35 times slower than the tree.
+- Using SIMD as well wouldn't be enough. Even if copies were free, *separate* would take about 570ms in Just Julia, compared with 166ms for the tree.
+- In *Deep e-244*, looking for a symmetry took 0.4s and didn't find one that could be used.
+- Copies are less accurate. At 800x600, compared with calculating every pixel in the same place, 15% of pixels in Just Julia and 13% in Another cartwheel differed by more than 1 iteration. In Tick Tock it was 0.001%.

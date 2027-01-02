@@ -1,4 +1,4 @@
-// Calculates, copies or fills in every pixel of an image.
+// Calculates or fills in every pixel of an image.
 
 #include "calculation_pixmap.hpp"
 #include "fractal_calculation.hpp"
@@ -25,60 +25,27 @@ void limit_slope(fractals::sloping_value &p) {
 } // namespace
 
 fractals::calculation_pixmap::calculation_pixmap(
-    view_pixmap &pm, int stride, fractal_calculation &calculation,
-    std::optional<pixel_symmetry> sym)
+    view_pixmap &pm, int stride, fractal_calculation &calculation)
     : pixels(pm), async_rendering_sequence(pm.width(), pm.height(), stride),
-      calculation(calculation), symmetry(std::move(sym)) {
+      calculation(calculation) {
 
   min_depth = 0;
   max_depth = 0;
   points_calculated = 0;
-  points_copied = 0;
-
-  if (symmetry) {
-    copies = std::vector<copied_value>(pm.size());
-    for (auto &c : copies)
-      c.value.store(std::numeric_limits<double>::quiet_NaN(),
-                    std::memory_order_relaxed);
-  }
 }
 
 void fractals::calculation_pixmap::calculate_point(int x, int y, int stride) {
 
   sloping_value point;
-  bool copied = false;
   if (const auto &p = pixels(x, y); p.error == 0) {
     point = {p.value, p.dx, p.dy};
   } else {
     ++points_calculated;
-    if (symmetry) {
-      const auto &copy = copies[x + y * pixels.width()];
-      point.value = copy.value.load(std::memory_order_acquire);
-      copied = !std::isnan(point.value);
-      if (copied) {
-        point.dx = copy.dx.load(std::memory_order_relaxed);
-        point.dy = copy.dy.load(std::memory_order_relaxed);
-        ++points_copied;
-      }
-    }
-    if (!copied) {
-      point = calculation.calculate_slope(x, y);
-      limit_slope(point);
-    }
+    point = calculation.calculate_slope(x, y);
+    limit_slope(point);
     pixels(x, y) = {point.value, 0, point.dx, point.dy};
   }
   const double depth = point.value;
-
-  // If this was copied then so were the others
-  if (symmetry && !copied)
-    symmetry->for_each_copy(x, y, [&](int x2, int y2, const auto &turn) {
-      auto &copy = copies[x2 + y2 * pixels.width()];
-      copy.dx.store(turn.cos * point.dx - turn.sin * point.dy,
-                    std::memory_order_relaxed);
-      copy.dy.store(turn.sin * point.dx + turn.cos * point.dy,
-                    std::memory_order_relaxed);
-      copy.value.store(depth, std::memory_order_release);
-    });
 
   update_depths(depth);
 
@@ -105,7 +72,6 @@ bool fractals::calculation_pixmap::calculate_tiles(int threads,
                                                    std::atomic<bool> &stop) {
   const int w = pixels.width(), h = pixels.height();
 
-  // Only calculate the first of each set of symmetrical pixels
   std::vector<char> needed(pixels.size());
   int known = 0;
   for (int y = 0; y < h; ++y)
@@ -114,34 +80,17 @@ bool fractals::calculation_pixmap::calculate_tiles(int threads,
         ++known;
         continue;
       }
-      bool first = true;
-      if (symmetry)
-        symmetry->for_each_copy(x, y, [&](int x2, int y2, const auto &) {
-          if (needed[x2 + y2 * w])
-            first = false;
-        });
-      needed[x + y * w] = first;
+      needed[x + y * w] = true;
     }
 
   std::mutex depths_mutex;
   const bool supported = calculation.calculate_tiles(
       needed, threads, stop, [&](std::span<const calculated_point> points) {
-        int copied = 0;
         double min = 0, max = 0;
         for (auto p : points) {
           limit_slope(p.value);
           const auto &v = p.value;
           pixels(p.x, p.y) = {v.value, 0, v.dx, v.dy};
-          if (symmetry)
-            symmetry->for_each_copy(
-                p.x, p.y, [&](int x, int y, const auto &turn) {
-                  auto &copy = pixels(x, y);
-                  if (copy.error == 0)
-                    return;
-                  copy = {v.value, 0, turn.cos * v.dx - turn.sin * v.dy,
-                          turn.sin * v.dx + turn.cos * v.dy};
-                  ++copied;
-                });
           if (v.value > 0) {
             min = min == 0 ? v.value : std::min(min, v.value);
             max = std::max(max, v.value);
@@ -152,9 +101,8 @@ bool fractals::calculation_pixmap::calculate_tiles(int threads,
           update_depths(min);
           update_depths(max);
         }
-        const int count = int(points.size()) + copied;
+        const int count = int(points.size());
         points_calculated += count;
-        points_copied += copied;
         tile_complete(count);
       });
   if (!supported)

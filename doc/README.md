@@ -12,8 +12,8 @@ They share one [notation](theory.md#notation).
 2. [Bilinear approximation](bilinear.md): skipping many iterations at once.
 3. [The orbit tree](orbit_tree.md): sharing iterations between pixels, and proving
    that points are inside the set.
-4. [Symmetry](symmetry.md): the size and position of minibrots, and copying pixels
-   in symmetrical views.
+4. [Symmetry](symmetry.md): the size and position of minibrots, and why views around
+   them are symmetrical.
 5. [Shallow clones](shallow_clones.md): finding a similar view that needs fewer
    iterations.
 

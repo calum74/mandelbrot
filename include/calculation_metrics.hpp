@@ -18,9 +18,6 @@ struct calculation_metrics {
   int p9999_x, p9999_y;
 
   std::uint64_t points_calculated;
-
-  // How many of `points_calculated` were copied from a symmetrical pixel
-  std::uint64_t points_copied;
   double seconds_per_point;
 
   // The maximum depth found by this calculation, even if it was interrupted.

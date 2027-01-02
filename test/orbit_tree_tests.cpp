@@ -252,7 +252,7 @@ public:
   void animation_finished(const fractals::calculation_metrics &) override {}
 };
 
-// Tests the tree as it's used by the applications. See also symmetry_tests.cpp.
+// Tests the tree as it's used by the applications. See also navigation_tests.cpp.
 void test_renderer(bookmark b) {
   constexpr int w = 160, h = 120;
   test_listener listener1, listener2;
@@ -291,12 +291,10 @@ void test_renderer(bookmark b) {
   };
 
   auto coords = get_coords(b);
-  for (auto *renderer : {&renderer1, &renderer2}) {
+  for (auto *renderer : {&renderer1, &renderer2})
     renderer->resize(w, h);
-    renderer->enable_symmetry(false);
-  }
-  renderer2.enable_orbit_tree(true);
-  // Wait for the calculations started by enable_symmetry() etc to be replaced
+  renderer1.enable_orbit_tree(false); // It's on by default
+  // Wait for the calculation started by enable_orbit_tree() to be replaced
   renderer1.view.set_coords(coords, false);
   renderer2.view.set_coords(coords, false);
 

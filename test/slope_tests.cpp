@@ -258,7 +258,6 @@ void test_shadows_when_incomplete() {
       return count;
     };
 
-    renderer.enable_symmetry(false);
     renderer.set_fractal(ramp_fractal(has_slopes), true);
 
     // Enough for the first layer

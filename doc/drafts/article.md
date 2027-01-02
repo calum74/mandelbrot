@@ -473,7 +473,7 @@ The implementation needs high precision fixed point arithmetic, implemented in .
 
 ## Further speedups
 
-Of course, multiple threads can be used, for example by dividing the image up into N regions, where N is the number of threads to use. Another idea is to compute multiple reference orbits, for example 8 secondary reference orbits, as this makes the above Taylor series more precise. We can also identify the "center" of the image using Newton-Raphson to locate a fixed point, then exploit rotational symmetries in the image as we find them.
+Of course, multiple threads can be used, for example by dividing the image up into N regions, where N is the number of threads to use. Another idea is to compute multiple reference orbits, for example 8 secondary reference orbits, as this makes the above Taylor series more precise. We can also identify the "center" of the image using Newton-Raphson to locate a fixed point, then exploit rotational symmetries in the image as we find them. (We later tried this, but it [wasn't worthwhile](../performance.md#copying-symmetrical-pixels).)
 
 
 ## Ergonomics

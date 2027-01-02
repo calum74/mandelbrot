@@ -10,7 +10,6 @@ add_library(mandelbrot
     gradient_stack.cpp
     mandelbrot.cpp
     pixel_batch.cpp
-    pixel_symmetry.cpp
     radius.cpp
     register_fractals.cpp
     registry.cpp

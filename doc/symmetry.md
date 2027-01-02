@@ -1,15 +1,16 @@
 # Symmetry
 
 Images near a minibrot look the same after turning them by a half, a quarter or an
-eighth of a turn. This page explains why, how to find the center of the symmetry, and
-how to use it to avoid calculating every pixel. It uses the
+eighth of a turn. This page explains why, and how to find the center of the symmetry.
+Applications use this to zoom in to the minibrot at the center of a view. It isn't used
+to calculate images, see [below](#copying-pixels). The page uses the
 [notation](theory.md#notation) of the theory page.
 
 The approximations on this page are argued but not proved, so the code checks the
 result by calculating points.
 
-**Code:** [rotational_center.cpp](../src/rotational_center.cpp) finds the center, and
-[pixel_symmetry.cpp](../src/pixel_symmetry.cpp) finds which pixels are the same.
+**Code:** `find_rotational_center()` in
+[rotational_center.cpp](../src/rotational_center.cpp).
 
 ## Nuclei
 
@@ -120,19 +121,24 @@ the center.
 
 ## Copying pixels
 
-A rotation is only useful for copying pixels if it moves pixels onto other pixels. The
-only ones that do are half turns and quarter turns, so $N$ must be even.
+If a view is symmetrical, then why calculate every pixel? The library used to copy them,
+but this was removed in January 2027, because the [orbit tree](orbit_tree.md) is faster
+without it. It worked like this:
 
-The center won't usually be exactly on a pixel. The symmetry would then move each pixel
-to a place between pixels, so we move the whole grid of pixels by less than a pixel,
-until the center is on a pixel or on a corner between pixels. This is the *grid shift*.
-Half turns also work if the center is in the middle of an edge.
+- Only half turns and quarter turns move pixels onto other pixels, so $N$ must be even.
+- The center isn't usually on a pixel, so the whole grid was moved by less than a pixel,
+  until the center was on a pixel, or half way between pixels.
+- The symmetry is only approximate, and depends on the distance from the center. So the
+  view was divided into 18 rings, and points in each ring were tested to find whether a
+  turn was accurate to within 0.1 pixels.
+- Each group of 2 or 4 pixels was then calculated once, and its slope was rotated.
 
-The symmetry is only approximate, and depends on the distance from the center. So we
-divide the view into 18 rings, and test points in each of them, to find whether a
-quarter turn or a half turn is accurate to within 0.1 pixels everywhere in the ring.
+It was rejected because:
 
-Each group of 2 or 4 pixels is then calculated once. The slope also needs to be rotated.
+- Few views have a symmetry that can be used.
+- It saves at most half of the pixels for a half turn, or three quarters for a quarter
+  turn. The tree often saves much more, in any view.
+- Finding the symmetry often took longer than the tree needs for the whole image.
+- The copies were only approximate, so some depths were wrong in chaotic views.
 
-Finding the symmetry takes time, so this isn't always faster. See
-[performance](performance.md#symmetry).
+See [performance](performance.md#copying-symmetrical-pixels) for the measurements.

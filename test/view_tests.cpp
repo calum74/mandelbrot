@@ -343,7 +343,6 @@ void test_gradient_when_rotating() {
   };
 
   renderer.resize(64, 64);
-  renderer.enable_symmetry(false);
   renderer.set_fractal(deep_edge_fractal{}, true);
   wait_for([&] { return listener.finished > 0 && renderer.fully_calculated(); });
   renderer.view.set_coords(renderer.initial_coords(), false);

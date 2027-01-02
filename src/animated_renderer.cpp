@@ -289,12 +289,6 @@ void fractals::AnimatedRenderer::enable_auto_depth(bool enabled) {
   auto_depth = enabled;
 }
 
-void fractals::AnimatedRenderer::enable_symmetry(bool enabled) {
-  view.enable_symmetry(enabled);
-  // Copy the coordinates because this stops any animation
-  view.set_coords(view_coords{view.get_coords()}, true);
-}
-
 void fractals::AnimatedRenderer::enable_orbit_tree(bool enabled) {
   view.enable_orbit_tree(enabled);
   // Copy the coordinates because this stops any animation

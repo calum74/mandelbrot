@@ -43,11 +43,6 @@ interpolate(const error_value<double> &p00, const error_value<double> &p10,
 void map_values(const view_pixmap &src, view_pixmap &dest, double dx, double dy,
                 double r);
 
-// The same as map_values(), but never increases the errors. This is for images that
-// are only displayed.
-void interpolate_values(const view_pixmap &src, view_pixmap &dest, double dx,
-                        double dy, double r);
-
 // Marks every pixel as inaccurate, so that it's calculated again
 void invalidate_values(view_pixmap &pm);
 

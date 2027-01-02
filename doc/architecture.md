@@ -37,16 +37,14 @@ else). Orbits and numbers are templates, mostly in headers. Headers are in
 3. `fractal_calculation::initialize()` prepares the image. For the Mandelbrot sets,
    `orbit_manager` calculates a reference orbit and its `bilinear_table`, or reuses the
    previous one.
-4. At the same time, if it's enabled, `find_rotational_center()` looks for a
-   [symmetry](symmetry.md).
-5. `calculation_pixmap` calculates the pixels that aren't known yet, in one of two
+4. `calculation_pixmap` calculates the pixels that aren't known yet, in one of two
    ways:
-   - in tiles, using the [orbit tree](orbit_tree.md), or
+   - in tiles, using the [orbit tree](orbit_tree.md), which is the default, or
    - in layers of increasing resolution, one point at a time.
-6. As parts of the image are finished, `view_listener::values_changed()` is called. The
+5. As parts of the image are finished, `view_listener::values_changed()` is called. The
    application then redraws, using `AnimatedRenderer::get_colours()`, which converts
    depths and slopes to colours using a `shader`.
-7. `view_listener::calculation_finished()` is called at the end, including if the
+6. `view_listener::calculation_finished()` is called at the end, including if the
    calculation was interrupted. `AnimatedRenderer` uses the depths that were found to
    adjust the colours, and the maximum iterations of the next image.
 
@@ -78,7 +76,6 @@ new places, and are displayed until they have been calculated again. Each pixel 
 | [view_coords.hpp](../include/view_coords.hpp), [plane.hpp](../include/plane.hpp) | `view_coords`, the position, radius and rotation of a view, and `plane`, which maps pixels to points |
 | [calculation_pixmap.hpp](../include/calculation_pixmap.hpp), [rendering_sequence.hpp](../include/rendering_sequence.hpp) | `calculation_pixmap`, which calculates every pixel, and the order of the pixels |
 | [view_pixmap.hpp](../include/view_pixmap.hpp) | `view_pixmap`, the depth, slope and error of each pixel, and functions to move them |
-| [pixel_symmetry.hpp](../include/pixel_symmetry.hpp) | `pixel_symmetry`, which pixels are copies of each other |
 
 ### Fractals
 
@@ -176,6 +173,6 @@ The tests are ordinary programs in [test](../test) that use `assert`.
 | Orbits | `tests`, `orbit_tests`, `orbit_manager_tests`, `bilinear_tests` |
 | Accuracy compared with full precision | `accuracy_tests`, `deep_tests`, `slope_tests` |
 | Orbit tree | `orbit_tree_tests` |
-| Views and animations | `view_tests`, `rotation_tests`, `aspect_tests` |
-| Symmetry and clones | `center_tests`, `symmetry_tests`, `clone_tests` |
+| Views and animations | `view_tests`, `navigation_tests`, `rotation_tests`, `aspect_tests` |
+| Symmetry and clones | `center_tests`, `clone_tests` |
 | Speed (run these by hand) | `bench`, `bench_bookmarks`, `bench_orbit_tree`, `bench_multiply` |

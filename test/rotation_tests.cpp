@@ -209,11 +209,13 @@ public:
 };
 
 // Navigating a rotated view reuses pixels, which must be in the right place
-void test_view() {
+void test_view(bool orbit_tree) {
+  std::cout << (orbit_tree ? "Using" : "Without") << " an orbit tree:\n";
   constexpr int w = 120, h = 80;
   test_listener listener;
   fractals::view view;
   view.set_listener(&listener);
+  view.enable_orbit_tree(orbit_tree);
   view.set_fractal(mandelbrot_fractal, true, false);
   view.set_size(w, h);
 
@@ -228,12 +230,9 @@ void test_view() {
     }
     std::atomic<bool> stop = false;
     auto c = mandelbrot_fractal.create()->create(view.get_coords(), w, h, stop);
-    auto shift = view.get_grid_shift();
-    c->set_grid_shift(shift.x, shift.y);
     int different = 0;
     for (int y = 0; y < h; ++y)
       for (int x = 0; x < w; ++x)
-        // Symmetrical pixels are only approximately the same
         if (!(std::abs(c->calculate(x, y) - view.values(x, y).value) < 2))
           ++different;
     std::cout << name << ": " << different << " different\n";
@@ -324,6 +323,7 @@ int main() {
   test_quarter_turn("Deep", mandelbrot_fractal, deep_view());
   test_quarter_turn("Cubic", mandelbrot3_fractal, {0.4, 0.6, 0.3, 500});
   test_quarter_turn("Circle", circle_fractal, {0.3, 0.2, 1, 2});
-  test_view();
+  test_view(false);
+  test_view(true);
   return 0;
 }

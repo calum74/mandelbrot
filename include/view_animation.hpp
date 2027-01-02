@@ -43,7 +43,6 @@ public:
   void navigate_randomly();
 
   void set_threading(int);
-  void enable_symmetry(bool enabled);
   void enable_orbit_tree(bool enabled);
   void set_fractal(const fractal &, bool init_coords, bool recalculate);
   int width() const;

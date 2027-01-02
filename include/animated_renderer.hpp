@@ -131,11 +131,8 @@ public:
   // The number of threads that calculate the image, or 0 to use all of the cores
   void set_threading(int);
 
-  // Whether to copy pixels in symmetrical views. Recalculates the image.
-  void enable_symmetry(bool enabled);
-
-  // Whether to use an orbit tree, which is usually faster, but the
-  // image appears in tiles. Recalculates the image.
+  // Whether to use an orbit tree, which is usually much faster, but the image
+  // appears in tiles. On by default. Recalculates the image.
   void enable_orbit_tree(bool enabled);
 
   // The range of depths in the last image

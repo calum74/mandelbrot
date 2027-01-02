@@ -53,10 +53,6 @@ void fractals::view_animation::set_threading(int threading) {
   view.set_threading(threading);
 }
 
-void fractals::view_animation::enable_symmetry(bool enabled) {
-  view.enable_symmetry(enabled);
-}
-
 void fractals::view_animation::enable_orbit_tree(bool enabled) {
   view.enable_orbit_tree(enabled);
 }

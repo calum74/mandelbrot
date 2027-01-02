@@ -1,7 +1,7 @@
 # The orbit tree
 
 The *orbit tree* calculates a whole image by dividing it into tiles, where all of the
-points in a tile share their iterations. It's the default in the applications.
+points in a tile share their iterations. It's the default way to calculate an image.
 
 [Perturbation](theory.md) and [bilinear approximation](bilinear.md) make each pixel
 faster, but still start every pixel from the beginning. Neighbouring pixels have
@@ -391,9 +391,9 @@ weren't reached stay blurred.
 
 ## Using it
 
-Call `AnimatedRenderer::enable_orbit_tree()` or `view::enable_orbit_tree()`. It's off by
-default in the library, although the applications turn it on. To calculate an image
-without a `view`, call `fractal_calculation::calculate_tiles()`. This is implemented by
+It's on by default. To calculate individual points instead, so that the image gets
+gradually sharper, call `enable_orbit_tree(false)` in `AnimatedRenderer` or `view`. To
+calculate an image without a `view`, call `fractal_calculation::calculate_tiles()`. This is implemented by
 all of the Mandelbrot sets, and other fractals carry on calculating individual points.
 
 ## Origins
